@@ -242,6 +242,27 @@ Spend: $1.211 (synth $0.690, Gemini ASR $0.236, whisper $0.286), all calls settl
   transcript that drops the `$` reads "fifteen point five one", and Gemini ASR is not consistent
   about `$`. A price list can produce a false omission. Rundown/FP scripts spell numbers out
   (no `$`+digit in 132 recent Rundown scripts); Levine does not. Bead `my-podcasts-9p3.15`, before Levine flips.
+- **Scaffolding markers and compounds counted as missing speech (resolved, bead
+  `my-podcasts-9p3.19`, verifier v5; folds in `my-podcasts-yeb`):** the aligner now compares a
+  view of both token lists with our quote/footnote scaffolding (`block quote begins/ends`,
+  `blockquote begins/ends`, `footnote begins/ends`) removed and an adjacent pair joined when the
+  joined word occurs on either side (`co worker`/`coworker`, `chat bot`/`chatbot`,
+  `flash point`/`flashpoint`). Span coordinates are still indices into `normalize_tokens(script)`,
+  so no label moved. Study (2026-12-01, `/persist/my-podcasts/tts-eval/omission-study-2026-12-01/`):
+  of 15 production `second_omission` fallbacks (levine 13, chinatalk 1, aaronson 1), 9 Levine were
+  the preheader input-text bug fixed by PR #44, 3 real content drops (Levine 10-13, 11-16;
+  ChinaTalk 12-01, confirmed by whisper), 2 Levine recall-floor failures made of this noise
+  (10-14, 12-01) and 1 math-notation ASR mismatch (aaronson 11-25, not addressed). Replaying all
+  39 recorded Levine omission attempts (byte-exact under v4): v5 passes exactly the 7 noise
+  attempts (incl. 12-01 both attempts, 0.949/0.939 -> pass) and keeps every real one flagged
+  (10-14 c6 a1 still flags the quoted 8-token question). Gemini TTS really does skip markers in
+  dialogue runs (11-17 c1: isolated-clip whisper hears "...want it. Or PM bot", no markers), and
+  Gemini ASR also leaves out markers that were spoken (12-01 a2: whisper hears all three).
+  T5 replayed under v5 (`t5-v4/root/reports/{dev,holdout}-low-v5.md`): byte-identical to v4
+  apart from the header, dev 74/74, hold-out 78/78 caught and localized, 0/46 false alarms each.
+  Cost: a skip is now measured in content tokens, so a dropped quote's markers no longer add to
+  its `net_missing` (a 4-word quote dropped with both markers was 10 tokens, now 4), and a joined
+  pair counts as one token.
 - **Production omission verdicts are diagnosable now (resolved, bead `my-podcasts-9p3.13`, PR #29):**
   each ASR attempt records the flagged spans, what the ASR heard, the transcript of an omission and
   the rejected audio; see `pipeline/AGENTS.md` "Diagnosing an omission".

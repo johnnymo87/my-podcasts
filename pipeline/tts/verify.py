@@ -3,7 +3,8 @@
 Changing normalization, alignment, or DEFAULT_THRESHOLDS changes verifier
 policy: bump VERIFIER_VERSION (v2: the thresholds calibrated in T5; v3: the
 recall floor padded to recall_min_tokens, bead my-podcasts-9p3.14; v4: currency
-normalizes to the bare number, bead my-podcasts-9p3.15). The ASR
+normalizes to the bare number, bead my-podcasts-9p3.15; v5: the comparison view,
+bead my-podcasts-9p3.19, see ``_comparison_views``). The ASR
 side (model, prompt, generation config) is covered by asr.ASR_POLICY; bump
 asr.ASR_PROMPT_VERSION on any prompt text change. T3 must fold VERIFIER_POLICY
 (both halves), not just VERIFIER_VERSION, into the render cache key.
@@ -51,7 +52,7 @@ from pipeline.tts.asr import (
 from pipeline.tts.normalize import normalize_tokens
 
 
-VERIFIER_VERSION = "4"
+VERIFIER_VERSION = "5"
 
 
 def verifier_policy(asr_policy: str = ASR_POLICY) -> str:
@@ -206,6 +207,107 @@ class ChunkProjection:
     status: Status
 
 
+# v5 (my-podcasts-9p3.19): the comparison view. Our own quote and footnote
+# scaffolding is not speech anyone needs to hear twice: Gemini TTS skips some of
+# these markers in runs of dialogue quotes, and Gemini ASR leaves out some it did
+# hear, so they turned faithful Levine chunks into recall-floor omissions.
+_SCAFFOLDING: tuple[tuple[str, ...], ...] = tuple(
+    (*head, edge)
+    for head in (("block", "quote"), ("blockquote",), ("footnote",))
+    for edge in ("begins", "ends")
+)
+
+
+@dataclass(frozen=True)
+class _View:
+    """Tokens as compared, each with its ``[start, end)`` in the normalized list."""
+
+    tokens: list[str]
+    origin: list[tuple[int, int]]
+
+
+def _strip_scaffolding(tokens: list[str], offset: int = 0) -> _View:
+    out: list[str] = []
+    origin: list[tuple[int, int]] = []
+    i = 0
+    while i < len(tokens):
+        for marker in _SCAFFOLDING:
+            if tuple(tokens[i : i + len(marker)]) == marker:
+                i += len(marker)
+                break
+        else:
+            out.append(tokens[i])
+            origin.append((offset + i, offset + i + 1))
+            i += 1
+    return _View(out, origin)
+
+
+def _join_compounds(view: _View, vocab: set[str]) -> _View:
+    """Join an adjacent pair when the joined word is in ``vocab`` (left to right)."""
+    out: list[str] = []
+    origin: list[tuple[int, int]] = []
+    t, o = view.tokens, view.origin
+    i = 0
+    while i < len(t):
+        if i + 1 < len(t) and t[i] + t[i + 1] in vocab:
+            out.append(t[i] + t[i + 1])
+            origin.append((o[i][0], o[i + 1][1]))
+            i += 2
+        else:
+            out.append(t[i])
+            origin.append(o[i])
+            i += 1
+    return _View(out, origin)
+
+
+def _comparison_views(
+    script_parts: list[list[str]], transcript: list[str]
+) -> tuple[list[_View], _View]:
+    """What the aligner compares (v5): scaffolding dropped on both sides, and a
+    compound written one way on one side and another way on the other
+    ("co-worker"/"coworker", "chat bot"/"chatbot") joined on both sides. The
+    vocabulary is the union of both sides, so the same pair is joined
+    everywhere it occurs. Script parts are chunks (one for ``analyze``); a
+    pair is never joined across a chunk boundary. Origins index the
+    concatenated normalized script, so spans can be reported in the
+    coordinates calibration labels use."""
+    stripped: list[_View] = []
+    offset = 0
+    for part in script_parts:
+        stripped.append(_strip_scaffolding(part, offset))
+        offset += len(part)
+    heard = _strip_scaffolding(transcript)
+    vocab = {w for v in stripped for w in v.tokens} | set(heard.tokens)
+    return [_join_compounds(v, vocab) for v in stripped], _join_compounds(heard, vocab)
+
+
+def _to_normalized(
+    spans: list[Span], script: _View, n_script: int, heard: _View, n_heard: int
+) -> list[Span]:
+    """Report span coordinates as indices into the normalized token lists."""
+
+    def bounds(view: _View, start: int, end: int, n: int) -> tuple[int, int]:
+        if end > start:
+            return view.origin[start][0], view.origin[end - 1][1]
+        at = view.origin[start][0] if start < len(view.origin) else n
+        return at, at
+
+    out = []
+    for s in spans:
+        a0, a1 = bounds(script, s.script_start, s.script_end, n_script)
+        b0, b1 = bounds(heard, s.transcript_start, s.transcript_end, n_heard)
+        out.append(
+            replace(
+                s,
+                script_start=a0,
+                script_end=a1,
+                transcript_start=b0,
+                transcript_end=b1,
+            )
+        )
+    return out
+
+
 def _align(
     script: list[str], transcript: list[str], th: VerifyThresholds
 ) -> tuple[list[bool], list[Span]]:
@@ -289,8 +391,15 @@ def analyze(
 ) -> Analysis:
     script = normalize_tokens(script_text)
     transcript = normalize_tokens(transcript_text)
-    matched, spans = _align(script, transcript, thresholds)
-    return _analysis(script, transcript, matched, spans, thresholds)
+    (s_view,), t_view = _comparison_views([script], transcript)
+    matched, spans = _align(s_view.tokens, t_view.tokens, thresholds)
+    a = _analysis(s_view.tokens, t_view.tokens, matched, spans, thresholds)
+    return replace(
+        a,
+        spans=tuple(
+            _to_normalized(spans, s_view, len(script), t_view, len(transcript))
+        ),
+    )
 
 
 def project_chunks(
@@ -307,11 +416,27 @@ def project_chunks(
     attributed to a chunk only if the chunk holds a substantial share of the
     span's unmatched tokens; see ``_span_belongs_to_chunk``.
     """
-    per_chunk = [normalize_tokens(c) for c in chunks]
+    normalized = [normalize_tokens(c) for c in chunks]
+    transcript_n = normalize_tokens(transcript_text)
+    views, t_view = _comparison_views(normalized, transcript_n)
+    per_chunk = [v.tokens for v in views]
     script = [t for toks in per_chunk for t in toks]
-    transcript = normalize_tokens(transcript_text)
+    transcript = t_view.tokens
     matched, spans = _align(script, transcript, thresholds)
     whole = _analysis(script, transcript, matched, spans, thresholds)
+    s_view = _View(script, [o for v in views for o in v.origin])
+    whole = replace(
+        whole,
+        spans=tuple(
+            _to_normalized(
+                spans,
+                s_view,
+                sum(len(n) for n in normalized),
+                t_view,
+                len(transcript_n),
+            )
+        ),
+    )
 
     projections: list[ChunkProjection] = []
     start = 0
