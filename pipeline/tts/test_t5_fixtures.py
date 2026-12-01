@@ -76,8 +76,10 @@ def test_fixtures_are_small_and_v3_keeps_every_t5_verdict():
         assert p.stat().st_size <= MAX_FIXTURE_BYTES, p.name
     # Captured as v2 evidence; v3 and v4 change no verdict here. v4 (currency,
     # my-podcasts-9p3.15) moved cut-multi's token intervals down by one: its
-    # script spells out "dollars", which v4 drops on both sides.
-    assert VERIFIER_VERSION == "4"
+    # script spells out "dollars", which v4 drops on both sides. v5 (the
+    # comparison view, my-podcasts-9p3.19) keeps every verdict and every label:
+    # span coordinates are still indices into normalize_tokens(script).
+    assert VERIFIER_VERSION == "5"
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in FIXTURES.glob("*.json")))
@@ -194,7 +196,9 @@ def test_defaults_pass_a_faithful_real_render(name):
     assert not flagged
     assert a.recall is not None and a.recall >= 0.97  # evidence: min dev recall 0.973
     assert max((s.net_missing for s in a.spans), default=0) <= 2  # dev maximum
-    assert a.recall == pytest.approx(fx["observed"]["recall"])
+    # v5 can only match more of a faithful render (faithful-lite: the ASR's
+    # "flash point" now matches the script's "flashpoint", 0.9905 -> 0.9937).
+    assert a.recall >= fx["observed"]["recall"] - 1e-9
     # real faithful audio sits well inside the thresholds
     assert max(s.net_missing for s in a.spans) < DEFAULT_THRESHOLDS.net_deficit_min
     assert a.recall > DEFAULT_THRESHOLDS.recall_floor
