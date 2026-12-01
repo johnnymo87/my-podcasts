@@ -60,6 +60,14 @@ Quick start and navigation for humans and coding agents.
   - `https://podcast.mohrbacher.dev/cover-things-happen.jpg`
   - `https://podcast.mohrbacher.dev/cover-dwarkesh.jpg`
 
+## Downstream Reader: reading-archive
+
+`~/projects/reading-archive` (searchable archive of Zvi, ACX, Levine, Slow Boring) **reads**
+R2 `inbox/raw/*.eml` and each object's `route_tag` custom metadata (read-only token), and keys
+archive sources off the tags `levine`, `yglesias` and `acx`. Expiring or moving `inbox/raw`,
+renaming those tags, or dropping the `route_tag` metadata silently breaks it. It never writes
+here.
+
 ## Core Paths
 
 - Email parser: `email_processor/`
