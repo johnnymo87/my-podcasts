@@ -146,6 +146,9 @@ FEED_VOICES: dict[str, RenderConfig] = {
     "fp-digest": _gemini("Alnilam", fallback_voice="onyx"),
     "aaronson": _gemini("Sadaltager", fallback_voice="fable"),
     "chinatalk": _gemini("Erinome", fallback_voice="alloy"),
+    # Paid ACX essays (my-podcasts-ad4.11, 2026-12-01): same rule, one distinct
+    # male Gemini voice; sage is the last unused tts-1-hd voice besides coral.
+    "acx": _gemini("Iapetus", fallback_voice="sage"),
 }
 DEFAULT_RENDER_CONFIG = _openai(DEFAULT_OPENAI_VOICE)
 

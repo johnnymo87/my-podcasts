@@ -79,6 +79,7 @@ FEEDS_WITH_ARTWORK = frozenset(
         "silver",
         "things-happen",
         "dwarkesh",
+        "acx",
     }
 )
 

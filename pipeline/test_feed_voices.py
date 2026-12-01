@@ -142,9 +142,9 @@ def test_gemini_feed_voices_are_all_distinct() -> None:
     """The owner's ask: one distinct voice per feed, primaries and fallbacks."""
     gemini = [c for c in FEED_VOICES.values() if isinstance(c.primary, GeminiConfig)]
     voices = [c.primary.voice for c in gemini]
-    assert len(voices) == len(set(voices)) == 7
+    assert len(voices) == len(set(voices)) == 8
     fallbacks = [c.fallback.voice for c in gemini if c.fallback is not None]
-    assert len(fallbacks) == len(set(fallbacks)) == 7
+    assert len(fallbacks) == len(set(fallbacks)) == 8
 
 
 @pytest.mark.parametrize("route_tag,slug,voice", _EMAIL_GOLDEN)

@@ -15,7 +15,7 @@ from pipeline.consumer import _work_dir_base as _consumer_work_dir_base
 from pipeline.consumer import consume_forever
 from pipeline.db import StateStore
 from pipeline.feed import regenerate_and_upload_feed
-from pipeline.processor import process_local_eml_file
+from pipeline.processor import SkippedEmail, process_local_eml_file
 from pipeline.r2 import R2Client
 from pipeline.script_processor import publish_script
 from pipeline.source_cache import (
@@ -499,6 +499,13 @@ def process_command(input_file: Path, route_tag: str | None) -> None:
             store=store,
             r2_client=r2_client,
         )
+        if isinstance(result, SkippedEmail):
+            # The preset's gate refused it: nothing rendered or published.
+            click.echo(
+                f"Skipped ({result.feed_slug}): {result.reason}: {result.subject}",
+                err=True,
+            )
+            raise SystemExit(1)
         click.echo(f"Uploaded episode: {result.r2_key}")
         click.echo(f"Title: {result.title}")
         click.echo(f"Route tag: {result.route_tag or 'none'}")

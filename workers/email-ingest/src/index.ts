@@ -20,6 +20,7 @@ const DEFAULT_ALLOWED_SENDERS = [
   "matthewyglesias@substack.com",
   "natesilver@substack.com",
   "chinatalk@substack.com",
+  "astralcodexten@substack.com",
 ];
 
 const SENDER_ROUTE_TAGS: Record<string, string> = {
@@ -27,6 +28,7 @@ const SENDER_ROUTE_TAGS: Record<string, string> = {
   "matthewyglesias@substack.com": "yglesias",
   "natesilver@substack.com": "silver",
   "chinatalk@substack.com": "chinatalk",
+  "astralcodexten@substack.com": "acx",
 };
 
 const LIST_ID_ROUTE_TAGS: Array<{ pattern: string; routeTag: string }> = [
@@ -36,6 +38,7 @@ const LIST_ID_ROUTE_TAGS: Array<{ pattern: string; routeTag: string }> = [
   { pattern: "natesilver", routeTag: "silver" },
   { pattern: "silver bulletin", routeTag: "silver" },
   { pattern: "chinatalk", routeTag: "chinatalk" },
+  { pattern: "astralcodexten", routeTag: "acx" },
 ];
 
 function getAllowedSenders(env: Env): string[] {

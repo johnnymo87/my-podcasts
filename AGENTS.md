@@ -23,6 +23,7 @@ Quick start and navigation for humans and coding agents.
    - FP Digest: `https://podcast.mohrbacher.dev/feeds/fp-digest.xml`
    - Aaronson: `https://podcast.mohrbacher.dev/feeds/aaronson.xml`
    - ChinaTalk: `https://podcast.mohrbacher.dev/feeds/chinatalk.xml`
+   - Astral Codex Ten (paid posts only): `https://podcast.mohrbacher.dev/feeds/acx.xml` (created on first episode)
    - Papers (one-off arXiv reports): `https://podcast.mohrbacher.dev/feeds/papers.xml`
 
 ## Docs TOC
@@ -52,6 +53,7 @@ Quick start and navigation for humans and coding agents.
   - `assets/podcast/cover-silver.jpg`
   - `assets/podcast/cover-things-happen.jpg`
   - `assets/podcast/cover-dwarkesh.jpg`
+  - `assets/podcast/cover-acx.jpg` (ACX's Substack logo, upscaled to 1400x1400)
 - Artwork served via worker URLs:
   - `https://podcast.mohrbacher.dev/cover-general.jpg`
   - `https://podcast.mohrbacher.dev/cover-levine.jpg`
@@ -59,6 +61,7 @@ Quick start and navigation for humans and coding agents.
   - `https://podcast.mohrbacher.dev/cover-silver.jpg`
   - `https://podcast.mohrbacher.dev/cover-things-happen.jpg`
   - `https://podcast.mohrbacher.dev/cover-dwarkesh.jpg`
+  - `https://podcast.mohrbacher.dev/cover-acx.jpg`
 
 ## Downstream Reader: reading-archive
 
@@ -78,7 +81,7 @@ here.
 - Directive→article matching (Rundown): `pipeline/article_resolver.py` (shared cascade + slugify), used by `pipeline/__main__.py:find_rundown_article_source`, `pipeline/things_happen_collector.py` (Exa trigger), and `pipeline/show_notes.py`
 - Transcript report path (chinatalk, yglesias, silver): `pipeline/transcript_detect.py` (shared detector), `pipeline/transcript_report.py` (prompt registry + gate, called from `pipeline/processor.py`)
 - Shared opencode-serve report mechanics: `pipeline/report_engine.py` (session lifecycle, `<script>`/`<summary>` extraction, publish-boundary refusals) — the **only** implementation, used by `transcript_report.py`, `report_writer.py`, `rundown_writer.py`, and `fp_writer.py`. Split into `fetch_report_text` (session lifecycle) and `parse_report` (extraction + every refusal), with `run_report_prompt` as their composition; the daily writers compose the halves themselves so they can persist raw model output between the two
-- TTS renderer: `pipeline/tts/` (`render_episode`: chunk → OpenAI PCM → one mp3 encode; per-feed voice lives only in `FEED_VOICES` in `pipeline/tts/config.py`; `render_episode` renders a Gemini primary through `pipeline/tts/gemini_phase.py` (a killable child process: synth + per-chunk ASR verification, falling back to whole-episode OpenAI on any problem); **every active feed renders Gemini `gemini-3.8-flash-lite-tts`** with its own voice (the-rundown Kore, fp-digest Alnilam, levine Enceladus, yglesias Sulafat, silver Charon, chinatalk Erinome, aaronson Sadaltager; each falls back to its old OpenAI voice: nova, onyx, ash, shimmer, echo, alloy, fable; T6 `my-podcasts-9p3.7`, T7 `9p3.8`, the other four 2026-11-20), only `general` and slugs not in `FEED_VOICES` (one-off `papers`, `dwarkesh`; `nova`) are still OpenAI; completed-render cache `/persist/my-podcasts/tts-cache/`, per-attempt manifests `/persist/my-podcasts/tts-renders/<feed>/`). Design: `docs/plans/2026-09-30-gemini-tts-design.md`. Operator notes: `pipeline/AGENTS.md` ("TTS renderer"); verifier: `pipeline/tts/verify.py` (+ `normalize.py`, `asr.py`, `segment.py`; CLI `tts-verify`); local voice audition: `pipeline/tts/audition.py` (CLI `tts-audition`, never publishes)
+- TTS renderer: `pipeline/tts/` (`render_episode`: chunk → OpenAI PCM → one mp3 encode; per-feed voice lives only in `FEED_VOICES` in `pipeline/tts/config.py`; `render_episode` renders a Gemini primary through `pipeline/tts/gemini_phase.py` (a killable child process: synth + per-chunk ASR verification, falling back to whole-episode OpenAI on any problem); **every active feed renders Gemini `gemini-3.8-flash-lite-tts`** with its own voice (the-rundown Kore, fp-digest Alnilam, levine Enceladus, yglesias Sulafat, silver Charon, chinatalk Erinome, aaronson Sadaltager, acx Iapetus; each falls back to its old OpenAI voice: nova, onyx, ash, shimmer, echo, alloy, fable (acx, new on 2026-12-01: sage); T6 `my-podcasts-9p3.7`, T7 `9p3.8`, the other four 2026-11-20), only `general` and slugs not in `FEED_VOICES` (one-off `papers`, `dwarkesh`; `nova`) are still OpenAI; completed-render cache `/persist/my-podcasts/tts-cache/`, per-attempt manifests `/persist/my-podcasts/tts-renders/<feed>/`). Design: `docs/plans/2026-09-30-gemini-tts-design.md`. Operator notes: `pipeline/AGENTS.md` ("TTS renderer"); verifier: `pipeline/tts/verify.py` (+ `normalize.py`, `asr.py`, `segment.py`; CLI `tts-verify`); local voice audition: `pipeline/tts/audition.py` (CLI `tts-audition`, never publishes)
 - Podcast audio reports (The Argument, from the public audio): `pipeline/podcast_sources.py` (source registry), `podcast_feed.py` (RSS parse), `podcast_download.py`, `podcast_transcribe.py` (Gemini ASR in ~10-min pieces), `podcast_writer.py`, `podcast_report.py` (`run_episode_to_script`), `podcast_child.py` (killable child), `podcast_jobs.py` (identity + admission), `podcast_publish.py`, `podcast_poller.py` (discovery), `podcast_executor.py`; queue state in `pipeline/db.py` (`podcast_episodes`); CLI `podcast-report`. See "Podcast Audio Reports (The Argument)"
 - One-off episodes (source adapters): `pipeline/sources.py` (adapter registry + dispatch), `pipeline/document.py` (`Document` model), `pipeline/substack.py` (Substack API ingest + HTML normalization), `pipeline/arxiv.py` (arXiv paper adapter), `pipeline/report_writer.py` (style-keyed report writer)
 
@@ -543,6 +546,22 @@ Note the guard has no known beneficiary today — it will not fire on Levine
 cheap insurance, not a measured need.
 
 **Design doc:** `docs/plans/2026-08-23-tts-title-prelude-design.md`.
+
+## Substack Audience/Paywall Gate (and the ACX feed)
+
+The email path applies each preset's `gate` (`pipeline/email_gate.py`, a stdlib-only leaf; rules in `NewsletterPreset.gate` in `pipeline/presets.py`) after body cleaning and **before any paid work** (transcript report, TTS). A refused email returns `processor.SkippedEmail`: nothing is rendered or published, the email is marked processed (the queue acks it, a redelivery is a no-op, the raw `.eml` stays in R2), and the reason is printed to the consumer log (`Skipped email <key> (<feed>, '<subject>'): <reason>`). `python -m pipeline process` exits 1 on a skip.
+
+| feed | rules |
+|---|---|
+| `acx` | `X-Mailgun-Variables` must say `category=post`, `post_type=newsletter`, `post_audience` in `only_paid`/`founding`; no paywall preview; cleaned body >= 200 words; subject not `^(Hidden )?Open Thread` |
+| `silver`, `chinatalk` | no paywall preview only (decision J3, 2026-12-01): free posts, short posts and emails without the header still publish |
+| everything else | ungated |
+
+- **Paywall preview** = the decoded HTML contains exactly `data-component-name="Paywall"` (closing quote included). The full paid ACX email "My Antichrist Lecture" carries `data-component-name="PaywallToDOM"`; a prefix match would refuse it (pinned by a test). reading-archive vendors the same marker (`emails.PAYWALL_MARKER`); keep them in step.
+- **Alerts:** only a gated feed's email with a missing/unparseable `X-Mailgun-Variables` alerts (one `warning`, never repeated, since the email is marked processed). Expected skips (a free ACX post, an open thread, a preview) only log.
+- **Replay evidence (2026-12-01):** all 279 ACX emails Jonathan exported (`/persist/reading-archive/inbox-eml/`): 80 publish (every real essay), 192 open threads, 5 short notes (48-181 words), 1 free post; 1 fails to parse (`EmailProcessor` footnote bug, bead under `my-podcasts-ad4`). All 261 silver/chinatalk emails in R2 `inbox/raw/`: 16 previews refused (13 silver, 3 chinatalk, all `only_paid`), 0 full posts refused.
+
+**ACX** (`acx`): routed by sender `astralcodexten@substack.com` in `workers/email-ingest` (ACX mail has arrived `To: newsletters@mohrbacher.dev` since 2026-02-20; before this it was dropped by the sender allowlist). Paid posts only, because the free ones already reach Jonathan as Scott's own human-voiced podcast. `AcxAdapter` (a `SubstackAdapter`) also drops the opening `[RELATED: ...]` link line some posts start with: Gemini skipped it in 2 of 2 auditions (`second_omission`), and with it removed the same essay passed (`/persist/my-podcasts/tts-eval/acx-2026-12-01-*`). Voice Gemini `Iapetus`, fallback OpenAI `sage`. Past paid essays are backfilled from exported `.eml` files with `uv run python -m pipeline process --input-file <eml> --route-tag acx` (bead `my-podcasts-ad4.13`). Design: `~/projects/reading-archive/docs/plans/2026-12-01-reading-archive-design.md` (D3).
 
 ## Transcript Report Path
 
