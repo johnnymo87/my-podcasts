@@ -8,7 +8,8 @@ Every Substack post email carries ``X-Mailgun-Variables``, a JSON object with
 ``only_subscribers``, ``only_paid``, ``founding``), ``post_id`` and
 ``publication_id``. A truncated free-tier preview of a paid post carries an
 HTML block with ``data-component-name="Paywall"``; a full paid email does not
-(640 R2 emails: 16/16 previews have it, 329/329 full paid emails do not).
+(replayed 2026-12-01: all 16 previews among 261 silver/chinatalk R2 emails
+have it; none of the 279 exported ACX emails, all full posts, do).
 
 The marker is matched **exactly, closing quote included**: the full paid ACX
 email "My Antichrist Lecture" contains ``data-component-name="PaywallToDOM"``,
@@ -91,17 +92,32 @@ def has_paywall_preview(raw_email: bytes | Message) -> bool:
     return any(PAYWALL_MARKER in html for html in _html_parts(_message(raw_email)))
 
 
+def email_subject(raw_email: bytes | Message) -> str:
+    """The decoded, whitespace-collapsed Subject header."""
+    from email.header import decode_header, make_header
+
+    raw = _message(raw_email).get("Subject", "")
+    try:
+        text = str(make_header(decode_header(str(raw))))
+    except (ValueError, LookupError):
+        text = str(raw)
+    return re.sub(r"\s+", " ", text).strip()
+
+
 def gate_email(
     raw_email: bytes | Message,
     *,
     subject: str,
-    body: str,
+    body: str | None,
     rules: GateRules,
 ) -> GateSkip | None:
     """None if the email may publish, else why not.
 
     ``body`` is the cleaned body (what TTS would read), so the word floor
-    measures the episode, not the HTML.
+    measures the episode, not the HTML. ``body=None`` runs every check except
+    the word floor: the email path calls it that way before parsing, so a free
+    post never reaches the body parser (which can raise), then again with the
+    cleaned body.
     """
     msg = _message(raw_email)
     if rules.require_audience is not None:
@@ -120,7 +136,7 @@ def gate_email(
         return GateSkip("title matches skip pattern")
     if rules.refuse_paywall_preview and has_paywall_preview(msg):
         return GateSkip("paywall preview")
-    if rules.min_words:
+    if rules.min_words and body is not None:
         words = len(body.split())
         if words < rules.min_words:
             return GateSkip(f"body {words} words < {rules.min_words}")

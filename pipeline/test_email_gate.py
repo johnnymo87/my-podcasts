@@ -171,3 +171,12 @@ def test_preview_only_rules_ignore_audience_and_header() -> None:
 def test_no_rules_never_skips() -> None:
     raw = _email(variables=None, html='<div data-component-name="Paywall"></div>')
     assert gate_email(raw, subject="Open Thread 1", body="", rules=GateRules()) is None
+
+
+def test_body_none_skips_only_the_word_floor() -> None:
+    raw = _email(variables=_vars())
+    assert gate_email(raw, subject="x", body=None, rules=ACX_RULES) is None
+    raw = _email(variables=_vars(post_audience="everyone"))
+    assert gate_email(raw, subject="x", body=None, rules=ACX_RULES).reason == (
+        "audience=everyone"
+    )

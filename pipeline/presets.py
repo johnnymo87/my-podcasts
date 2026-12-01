@@ -67,8 +67,9 @@ PRESETS: tuple[NewsletterPreset, ...] = (
         gate=_PREVIEW_ONLY,
     ),
     # Paid ACX posts only: the free ones already reach Jonathan as Scott's own
-    # human-voiced podcast. Open-thread stubs are ~20 words; the shortest real
-    # paid essay is 385 (design: reading-archive 2026-12-01, D3).
+    # human-voiced podcast. Open-thread stubs are ~20-90 words; of 279 exported
+    # ACX emails the shortest that passes is 275 words (design: reading-archive
+    # 2026-12-01, D3).
     NewsletterPreset(
         name="Astral Codex Ten",
         route_tags=("acx", "astralcodexten"),

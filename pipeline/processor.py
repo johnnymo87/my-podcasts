@@ -15,7 +15,7 @@ from email_processor.api import EmailProcessor
 from pipeline import tts
 from pipeline.alerts import send_alert_bounded
 from pipeline.db import Episode, StateStore
-from pipeline.email_gate import gate_email
+from pipeline.email_gate import email_subject, gate_email
 from pipeline.feed import regenerate_and_upload_feed
 from pipeline.presets import resolve_preset
 from pipeline.source_adapters import get_source_adapter
@@ -115,13 +115,29 @@ def process_email_bytes(
     r2_client: R2Client,
     levine_cache_dir: Path = Path("/persist/my-podcasts/levine-cache"),
 ) -> ProcessResult | SkippedEmail:
+    # Header-only half of the gate first: most gated mail (free ACX posts,
+    # open threads, previews) is refused without running the body parser,
+    # which can raise and would then redeliver the email forever.
+    preset = resolve_preset(route_tag)
+    skip = gate_email(
+        raw_email, subject=email_subject(raw_email), body=None, rules=preset.gate
+    )
+    if skip is not None:
+        return _skip_email(
+            store=store,
+            source_r2_key=source_r2_key,
+            subject=email_subject(raw_email),
+            feed_slug=preset.feed_slug,
+            reason=skip.reason,
+            alert=skip.alert,
+        )
+
     parsed = EmailProcessor(raw_email).parse()
     date_str = parsed["date"]
     subject_slug = parsed["subject"]
     subject_raw = parsed.get("subject_raw", "")
     body = parsed["body"]
 
-    preset = resolve_preset(route_tag)
     adapter = get_source_adapter(preset.feed_slug)
     # Raw env (None when unset): resolve_render_config owns defaults, and an
     # explicitly empty override is an error rather than "unset".

@@ -276,3 +276,26 @@ def test_acx_keeps_other_brackets(tmp_path, store, captured_tts_input) -> None:
     text = ESSAY + "\nHe said [the Beast] was coming […]."
     _run(_substack_email(text=text), "acx", store, tmp_path)
     assert captured_tts_input[0].endswith("He said [the Beast] was coming […].")
+
+
+def test_free_acx_post_is_refused_before_the_body_parser(
+    tmp_path, store, captured_tts_input, monkeypatch
+) -> None:
+    """Most ACX mail is free; it must never reach EmailProcessor.parse, which
+    raises on some bodies (and a raise means endless redelivery)."""
+
+    def boom(self):
+        raise AssertionError("parser must not run for a header-refused email")
+
+    monkeypatch.setattr(processor.EmailProcessor, "parse", boom)
+    raw = _substack_email(
+        variables={
+            "category": "post",
+            "post_type": "newsletter",
+            "post_audience": "everyone",
+        }
+    )
+    result = _run(raw, "acx", store, tmp_path, key="raw/free.eml")
+    assert isinstance(result, SkippedEmail) and result.reason == "audience=everyone"
+    assert result.subject == "Six Slightly Skew Boogeymen"
+    assert store.is_processed("raw/free.eml")
