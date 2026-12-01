@@ -303,6 +303,19 @@ class SubstackAdapter(DefaultAdapter):
         return _extract_substack_source_url(raw_email, self.domain)
 
 
+# ACX opens some posts with a "[RELATED: <title>, <title>, ...]" line of links to
+# earlier posts. It is navigation, not prose, and Gemini TTS skipped it in two of
+# two auditions on 2026-12-01 (second_omission -> whole-episode fallback).
+_RELATED_LINE = re.compile(r"^[ \t]*\[RELATED:[^\n]*\][ \t]*(?:\n+|$)", re.MULTILINE)
+
+
+@dataclass(frozen=True)
+class AcxAdapter(SubstackAdapter):
+    def clean_body(self, *, raw_email: bytes, body: str) -> str:
+        text = super().clean_body(raw_email=raw_email, body=body)
+        return _RELATED_LINE.sub("", text).strip()
+
+
 DEFAULT_ADAPTER = DefaultAdapter()
 
 ADAPTERS: dict[str, SourceAdapter] = {
@@ -310,6 +323,7 @@ ADAPTERS: dict[str, SourceAdapter] = {
     "yglesias": SubstackAdapter(brand_name="Slow Boring", domain="slowboring.com"),
     "silver": SubstackAdapter(brand_name="Silver Bulletin", domain="natesilver.net"),
     "chinatalk": SubstackAdapter(brand_name="ChinaTalk", domain="chinatalk.media"),
+    "acx": AcxAdapter(brand_name="Astral Codex Ten", domain="astralcodexten.com"),
 }
 
 

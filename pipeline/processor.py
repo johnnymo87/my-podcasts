@@ -13,7 +13,9 @@ from typing import TYPE_CHECKING
 
 from email_processor.api import EmailProcessor
 from pipeline import tts
+from pipeline.alerts import send_alert_bounded
 from pipeline.db import Episode, StateStore
+from pipeline.email_gate import email_subject, gate_email
 from pipeline.feed import regenerate_and_upload_feed
 from pipeline.presets import resolve_preset
 from pipeline.source_adapters import get_source_adapter
@@ -37,6 +39,20 @@ class ProcessResult:
     source_url: str | None
     size_bytes: int
     duration_seconds: int | None
+
+
+@dataclass(frozen=True)
+class SkippedEmail:
+    """The preset's gate refused this email; nothing was rendered or published.
+
+    The email is marked processed (so the queue acks it and a redelivery is a
+    no-op) and its raw .eml stays in R2.
+    """
+
+    source_r2_key: str
+    subject: str
+    feed_slug: str
+    reason: str
 
 
 def _parse_duration_seconds(mp3_path: Path) -> int | None:
@@ -98,14 +114,30 @@ def process_email_bytes(
     store: StateStore,
     r2_client: R2Client,
     levine_cache_dir: Path = Path("/persist/my-podcasts/levine-cache"),
-) -> ProcessResult:
+) -> ProcessResult | SkippedEmail:
+    # Header-only half of the gate first: most gated mail (free ACX posts,
+    # open threads, previews) is refused without running the body parser,
+    # which can raise and would then redeliver the email forever.
+    preset = resolve_preset(route_tag)
+    skip = gate_email(
+        raw_email, subject=email_subject(raw_email), body=None, rules=preset.gate
+    )
+    if skip is not None:
+        return _skip_email(
+            store=store,
+            source_r2_key=source_r2_key,
+            subject=email_subject(raw_email),
+            feed_slug=preset.feed_slug,
+            reason=skip.reason,
+            alert=skip.alert,
+        )
+
     parsed = EmailProcessor(raw_email).parse()
     date_str = parsed["date"]
     subject_slug = parsed["subject"]
     subject_raw = parsed.get("subject_raw", "")
     body = parsed["body"]
 
-    preset = resolve_preset(route_tag)
     adapter = get_source_adapter(preset.feed_slug)
     # Raw env (None when unset): resolve_render_config owns defaults, and an
     # explicitly empty override is an error rather than "unset".
@@ -128,6 +160,19 @@ def process_email_bytes(
         subject_raw=subject_raw,
     )
     body = adapter.clean_body(raw_email=raw_email, body=body)
+
+    # Before any paid work (transcript report, TTS): a free post on a paid-only
+    # feed, a truncated paywall preview, an open-thread stub.
+    skip = gate_email(raw_email, subject=subject_raw, body=body, rules=preset.gate)
+    if skip is not None:
+        return _skip_email(
+            store=store,
+            source_r2_key=source_r2_key,
+            subject=subject_raw,
+            feed_slug=preset.feed_slug,
+            reason=skip.reason,
+            alert=skip.alert,
+        )
 
     # Some newsletters ship the verbatim transcript of a podcast conversation
     # as the email body -- 60-80 minutes of TTS. For a confirmed transcript on
@@ -200,13 +245,41 @@ def process_email_bytes(
     )
 
 
+def _skip_email(
+    *,
+    store: StateStore,
+    source_r2_key: str,
+    subject: str,
+    feed_slug: str,
+    reason: str,
+    alert: bool,
+) -> SkippedEmail:
+    # Marked processed first: the email path has no failure counter, so a skip
+    # must never be redelivered (and never re-alert).
+    store.mark_processed(source_r2_key)
+    print(f"Skipped email {source_r2_key} ({feed_slug}, {subject!r}): {reason}")
+    if alert:
+        result = send_alert_bounded(
+            f"Email skipped: {feed_slug} {subject!r} ({source_r2_key}): {reason}. "
+            "Not retried; the raw email stays in R2.",
+            "warning",
+        )
+        print(f"Skip alert result={result}")
+    return SkippedEmail(
+        source_r2_key=source_r2_key,
+        subject=subject,
+        feed_slug=feed_slug,
+        reason=reason,
+    )
+
+
 def process_r2_email_key(
     key: str,
     route_tag: str | None,
     store: StateStore,
     r2_client: R2Client,
     levine_cache_dir: Path = Path("/persist/my-podcasts/levine-cache"),
-) -> ProcessResult:
+) -> ProcessResult | SkippedEmail:
     raw = r2_client.get_object_bytes(key)
     return process_email_bytes(
         raw_email=raw,
@@ -223,7 +296,7 @@ def process_local_eml_file(
     route_tag: str | None,
     store: StateStore,
     r2_client: R2Client,
-) -> ProcessResult:
+) -> ProcessResult | SkippedEmail:
     raw = path.read_bytes()
     source_key = f"local/{path.name}"
     return process_email_bytes(

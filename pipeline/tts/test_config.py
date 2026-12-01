@@ -180,7 +180,20 @@ def test_golden_which_feeds_are_gemini() -> None:
         "silver",
         "aaronson",
         "chinatalk",
+        "acx",
     }
+
+
+def test_golden_acx_is_gemini_iapetus_with_sage_fallback() -> None:
+    """my-podcasts-ad4.11 (2026-12-01): the paid-ACX feed."""
+    assert resolve_render_config("acx") == RenderConfig(
+        primary=GeminiConfig(
+            model="gemini-3.8-flash-lite-tts",
+            voice="Iapetus",
+            style="calm, measured news anchor",
+        ),
+        fallback=OpenAIConfig(model="tts-1-hd", voice="sage"),
+    )
 
 
 def test_override_on_the_rundown_forces_openai_from_its_fallback() -> None:
