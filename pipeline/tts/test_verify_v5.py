@@ -19,6 +19,9 @@ real omissions are caught, is unchanged; span coordinates stay indices into
 
 from __future__ import annotations
 
+import json
+from pathlib import Path
+
 from pipeline.tts.normalize import normalize_tokens
 from pipeline.tts.verify import VERIFIER_VERSION, analyze, project_chunks
 
@@ -204,3 +207,76 @@ def test_project_chunks_still_attributes_a_real_skip():
     whole, per = project_chunks(chunks, heard)
     assert whole.status == "omission"
     assert [p.status for p in per] == ["pass", "omission"]
+
+
+# --- review follow-ups -------------------------------------------------------
+
+REAL = Path(__file__).parent / "fixtures" / "levine-2026-10-14-c6.json"
+
+
+def test_real_omission_next_to_a_marker_is_still_caught():
+    # The closest real-omission margin in the study: attempt 1 skipped
+    # "Block quote begins. can you list today's meeting in this room" (whisper
+    # agrees). v4 net_missing 11, v5 8 (the marker no longer counts); flag at 6.
+    # Bloomberg text, so trimmed to a window (112 words before, 31 after).
+    fx = json.loads(REAL.read_text(encoding="utf-8"))
+    a = analyze(fx["script"], fx["transcript_attempt1"])
+    assert a.status == "omission"
+    flagged = [s for s in a.spans if s.flagged]
+    assert [s.net_missing for s in flagged] == [8]
+    assert flagged[0].excerpt.startswith("can you list todays meeting")
+    # Attempt 2 of the same chunk was faithful apart from markers and spellings.
+    assert analyze(fx["script"], fx["transcript_attempt2"]).status == "pass"
+
+
+def test_accepted_cost_a_short_footnote_dropped_with_its_markers_passes():
+    # v5 measures a skip in content tokens. A 4-token footnote dropped together
+    # with both markers was net 8 under v4 (caught); under v5 it is net 4 and
+    # passes. Accepted: below the claimed scope (8+ content tokens), and the
+    # alternative re-penalizes faithful marker skips. Pinned so it is a choice.
+    note = "Footnote begins. Not investment advice either. Footnote ends."
+    script = para(10) + " The fund sold. " + note + " " + para(10)
+    heard = script.replace(note, "")
+    a = analyze(script, heard)
+    assert a.status == "pass"
+    assert max(s.net_missing for s in a.spans) == 4
+
+
+def test_the_markers_email_processor_inserts_are_the_ones_stripped():
+    # A second reader of our own strings: if email_processor rewords its
+    # markers, this fails instead of the verifier silently going back to v4.
+    from email_processor.api import EmailProcessor
+
+    proc = EmailProcessor.__new__(EmailProcessor)  # only the text helpers
+    quoted = proc._clean_html("<p>Before it.</p><blockquote>Quoted line.</blockquote>")
+    noted = proc._inline_footnotes("Body text [1] continues.\n[1] A small note.")
+    assert "Block quote begins." in quoted and "Footnote begins." in noted
+    for text, content in (
+        (quoted, "Before it. Quoted line."),
+        (noted, "Body text A small note. continues."),
+    ):
+        a = analyze(para(10) + " " + text, para(10) + " " + content)
+        assert a.status == "pass"
+        assert a.matched_tokens == a.script_tokens  # every marker token gone
+        assert a.script_tokens == len(normalize_tokens(para(10) + " " + content))
+
+
+def test_project_chunks_never_joins_across_a_chunk_boundary():
+    # "co" ends chunk 0 and "worker" starts chunk 1; "coworker" occurs elsewhere.
+    chunks = [para(8) + " the coworker and a co", "worker went home. " + para(8)]
+    whole, per = project_chunks(chunks, " ".join(chunks))
+    assert [p.script_tokens for p in per] == [len(normalize_tokens(c)) for c in chunks]
+    assert whole.status == "pass"
+
+
+def test_transcript_coordinates_are_normalized_indices():
+    script = para(10) + " " + lost(1) + " " + para(10)
+    heard = "Block quote begins. Block quote ends. " + para(10) + " " + para(10)
+    a = analyze(script, heard)
+    flagged = [s for s in a.spans if s.flagged]
+    assert len(flagged) == 1
+    toks = normalize_tokens(heard)
+    # Six marker tokens lead the transcript; the gap sits after para(10).
+    assert flagged[0].transcript_start == 6 + len(normalize_tokens(para(10)))
+    assert flagged[0].transcript_end == flagged[0].transcript_start
+    assert flagged[0].transcript_start < len(toks)
