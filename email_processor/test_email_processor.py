@@ -344,10 +344,15 @@ MIME-Version: 1.0
     assert "[2]" not in body
 
 
-def test_raise_value_error_on_missing_footnote() -> None:
+def test_missing_footnote_degrades_instead_of_raising() -> None:
     """
-    Test that if a footnote pointer is encountered in the main text but no matching
-    footnote definition exists, a ValueError is raised.
+    A pointer with no matching footnote definition must not fail the parse: the
+    surrounding text is kept and only the unmatched pointer is dropped, while a
+    pointer that does have a definition is still inlined.
+
+    Raising here used to fail the whole email, and on the email path a failed
+    parse is never acked, so the message was redelivered forever
+    (my-podcasts-ad4.17).
     """
     raw_email = """\
 Date: Fri, 31 Jan 2025 12:00:00 +0000
@@ -357,16 +362,67 @@ MIME-Version: 1.0
 
 <html>
   <body>
-    <p>Main text with an undefined footnote pointer [3].</p>
+    <p>Main text with an undefined footnote pointer [3]. And a real one [1].</p>
     <hr>
     <p>[1] This footnote is defined, but pointer [3] is not.</p>
   </body>
 </html>
 """
-    processor = EmailProcessor(raw_email)
-    with pytest.raises(ValueError) as excinfo:
-        processor.parse()
-    assert "Footnote 3 not found." in str(excinfo.value)
+    body = EmailProcessor(raw_email).parse()["body"]
+    assert "Main text with an undefined footnote pointer. And a real one" in body
+    # The space before a matched pointer is kept, byte for byte.
+    assert (
+        "And a real one Footnote begins. This footnote is defined, but pointer"
+        " [3] is not. Footnote ends.." in body
+    )
+
+
+# Minimal fixture from the real ACX email that raised 'Footnote 107 not found.'
+# ("Obscure Pregnancy Interventions", 2022-04-07): a block quote from UpToDate
+# whose bracketed numbers are linked citations, not footnotes. The post has no
+# footnote definitions at all.
+ACX_CITATION_EMAIL = """\
+Date: Thu, 07 Apr 2022 12:00:00 +0000
+Subject: Obscure Pregnancy Interventions
+Content-Type: text/html; charset="UTF-8"
+MIME-Version: 1.0
+
+<html>
+  <body>
+    <p>Here is the relevant part (according to UpToDate):</p>
+    <blockquote><p>A small but statistically significant association between
+    advancing paternal age and risk of autism spectrum disorder (ASD) has also
+    been observed [<a href="https://email.mg1.substack.com/c/x">101-106</a>].
+    As an example, a dose-response meta-analysis of 27 observational studies
+    reported that a 10-year increase in paternal age resulted in a 21 percent
+    increased risk of autism in the child [<a
+    href="https://email.mg1.substack.com/c/y">107</a>]. A study of over
+    14,000 Dutch patients reported that males over age 40 were 3.3 times as
+    likely to have a child affected with ASD [<a
+    href="https://email.mg1.substack.com/c/z">108</a>].</p></blockquote>
+    <p>So the risk is real but small.</p>
+  </body>
+</html>
+"""
+
+
+def test_unmatched_citation_brackets_do_not_fail_parse(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="email_processor.api"):
+        body = EmailProcessor(ACX_CITATION_EMAIL).parse()["body"]
+    warnings = [r.getMessage() for r in caplog.records]
+    assert warnings == [
+        "Dropped 2 footnote pointer(s) with no matching footnote: [107], [108]"
+    ]
+    # Ranges and lists were never treated as pointers and are left alone.
+    assert "[101-106]" in body
+    assert "increased risk of autism in the child. A study of over" in body
+    assert "affected with ASD." in body
+    assert "So the risk is real but small." in body
+    assert "[107]" not in body
+    assert "[108]" not in body
+    assert "Footnote begins." not in body
 
 
 def test_remove_text_after_last_footnote_div() -> None:

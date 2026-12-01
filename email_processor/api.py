@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import email
+import logging
 import re
 import unicodedata
 from email.header import decode_header, make_header
@@ -13,6 +14,9 @@ from bs4 import BeautifulSoup
 
 if TYPE_CHECKING:
     from email.message import Message
+
+
+logger = logging.getLogger(__name__)
 
 
 # An inline style that hides its element. CSS allows any whitespace around the
@@ -222,8 +226,17 @@ class EmailProcessor:
         at the bottom of the text. A pointer like [1] in the main body text is replaced
         with "Footnote begins. ... Footnote ends."
 
-        If a pointer is encountered but no corresponding footnote is found, a ValueError
-        is raised.
+        A pointer with no corresponding footnote is dropped (with the horizontal
+        space before it), the surrounding text is kept, and a warning is logged.
+        It used to raise, which failed the whole email: real posts carry bracketed
+        numbers that are not footnote pointers (ACX's "Obscure Pregnancy
+        Interventions" quotes UpToDate with linked citations like ``[107]`` and
+        has no footnote definitions at all), and on the email path a failed parse
+        is never acked, so the message was redelivered forever
+        (my-podcasts-ad4.17). Dropping is right for audio: a citation number read
+        aloud is noise. Only single-number brackets are pointers here; ranges and
+        lists such as ``[101-106]`` or ``[95,96]`` never matched and stay in the
+        text.
         """
         # Look for footnotes defined in lines at the bottom.
         # For example: a line like "[1] This is the footnote text."
@@ -236,15 +249,24 @@ class EmailProcessor:
 
         # For each occurrence of a footnote pointer in the main text (e.g. "[1]"),
         # replace it with an inline version containing the footnote text.
-        def replace_pointer(match: re.Match[str]) -> str:
-            num = match.group(1)
-            if num in footnotes:
-                return f"Footnote begins. {footnotes[num].strip()} Footnote ends."
-            else:
-                raise ValueError(f"Footnote {num} not found.")
+        unmatched: list[str] = []
 
-        inline_pattern = re.compile(r"\[(\d+)\]")
+        def replace_pointer(match: re.Match[str]) -> str:
+            space, num = match.group(1), match.group(2)
+            if num in footnotes:
+                inline = footnotes[num].strip()
+                return f"{space}Footnote begins. {inline} Footnote ends."
+            unmatched.append(num)
+            return ""
+
+        inline_pattern = re.compile(r"([ \t]*)\[(\d+)\]")
         text_inlined = inline_pattern.sub(replace_pointer, text_without_footnotes)
+        if unmatched:
+            logger.warning(
+                "Dropped %d footnote pointer(s) with no matching footnote: %s",
+                len(unmatched),
+                ", ".join(f"[{n}]" for n in unmatched),
+            )
 
         # Clean up any extra newlines and return the final result.
         return text_inlined.strip()
