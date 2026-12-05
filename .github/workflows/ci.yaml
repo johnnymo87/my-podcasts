@@ -1,27 +1,40 @@
 name: CI
 
 on:
-  push: # Will run on all branch pushes
-  pull_request: # Will run on all PRs
+  # main only: a same-repo PR branch is tested by its pull_request run, and
+  # running both would queue two jobs on the one self-hosted runner.
+  push:
+    branches: [main]
+  pull_request:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
-
-    runs-on: ubuntu-latest
+    # Pushes and same-repo PRs run on devbox's self-hosted runner
+    # (johnnymo87/workstation hosts/devbox/private-ci.nix). Fork PRs run on
+    # GitHub-hosted runners: this repo is public, so a fork PR must never
+    # reach devbox. The repo also holds every fork PR's workflow for approval
+    # (Settings > Actions > "Require approval for all external contributors";
+    # the runner refuses to start without it), because a fork can edit this
+    # file. Before approving a fork PR's run, check that it leaves .github/
+    # alone. Both routes report the same `build` check, which main requires.
+    runs-on: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","devbox-ci"]') || 'ubuntu-latest' }}
 
     steps:
-    - uses: actions/checkout@v4
-    - name: Set up Python 3.14
-      uses: actions/setup-python@v5
+    - uses: actions/checkout@v5
+      with:
+        persist-credentials: false
+
+    - name: Install uv and Python 3.14
+      uses: astral-sh/setup-uv@v7
       with:
         python-version: "3.14"
-
-    - name: Install uv
-      run: |
-        curl -LsSf https://astral.sh/uv/install.sh | sh
 
     - name: Install dependencies
       run: |
