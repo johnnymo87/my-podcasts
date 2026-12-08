@@ -25,8 +25,10 @@ class FakeResponse:
         return False
 
     def iter_lines(self, decode_unicode=False):
-        assert decode_unicode is True
-        yield from self._lines
+        # The client splits bytes itself (see llm_client._iter_events).
+        assert decode_unicode is False
+        for line in self._lines:
+            yield line.encode("utf-8")
         if self._raise is not None:
             raise self._raise
 
@@ -291,3 +293,31 @@ def test_retry_that_would_cross_the_deadline_gives_up(post):
         complete("p", timeout_s=1, label="t")
 
     assert len(fake.calls) == 1
+
+
+def test_line_separator_chars_inside_text_do_not_split_events(monkeypatch):
+    """A raw U+2028/U+0085 inside a JSON text delta must not break the line."""
+    lines = (
+        _sse("message_start", {"type": "message_start", "message": {}})
+        + [
+            "data: "
+            + json.dumps(
+                {
+                    "type": "content_block_delta",
+                    "index": 0,
+                    "delta": {"type": "text_delta", "text": "a\u2028b\u0085c"},
+                },
+                ensure_ascii=False,
+            ),
+            "",
+        ]
+        + _sse(
+            "message_delta",
+            {"type": "message_delta", "delta": {"stop_reason": "end_turn"}},
+        )
+        + _sse("message_stop", {"type": "message_stop"})
+    )
+    monkeypatch.setattr(
+        llm_client.requests, "post", lambda *a, **k: FakeResponse(lines=lines)
+    )
+    assert llm_client.complete("p", timeout_s=60, label="t") == "a\u2028b\u0085c"

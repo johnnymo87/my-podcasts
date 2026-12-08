@@ -90,7 +90,10 @@ def _headers() -> dict[str, str]:
 
 def _iter_events(resp: requests.Response, deadline: float, label: str):
     """Yield parsed SSE ``data:`` payloads, enforcing the wall-clock deadline."""
-    for raw in resp.iter_lines(decode_unicode=True):
+    # Split on bytes, not str: str.splitlines() would also break a line at
+    # U+2028/U+2029/U+0085 inside a JSON text delta.
+    for raw_bytes in resp.iter_lines():
+        raw = raw_bytes.decode("utf-8") if isinstance(raw_bytes, bytes) else raw_bytes
         if time.monotonic() > deadline:
             raise LLMError(f"{label}: model reply exceeded its deadline")
         if not raw or not raw.startswith("data:"):
