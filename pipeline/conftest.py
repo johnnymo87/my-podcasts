@@ -376,17 +376,17 @@ def _block_real_model_calls(request, _guard_violations):
     answers on this host with no key in the test env, so an unpatched writer
     test would spend real Opus tokens and might even pass.
 
-    The other HTTP guards patch the *shared* ``requests`` module (``pipeline.alerts.requests``
-    is ``requests``), so they cover each other's calls by accident and name the
-    wrong culprit. This guard instead replaces the ``requests`` name inside
-    ``llm_client`` only, so its refusal names the model call and does not
-    depend on any other guard. Tests that exercise the client patch
-    ``pipeline.llm_client.requests.post`` (that sets ``post`` on this stand-in,
-    scoped to ``llm_client``) or ``pipeline.llm_client.complete``; both win
-    over the refusal. Do not ``monkeypatch.setattr(llm_client, "requests", X)``:
-    ``monkeypatch`` is torn down after this guard, so its undo would put the
-    stale stand-in back for the rest of the session (still a refusal, but a
-    leak). Patch ``requests.post`` on it instead.
+    The other HTTP guards patch the *shared* ``requests`` module
+    (``pipeline.alerts.requests`` is ``requests``), so they cover each other's calls
+    by accident and name the wrong culprit. This guard instead replaces the
+    ``requests`` name inside ``llm_client`` only, so its refusal names the model
+    call and does not depend on any other guard. Tests that exercise the client
+    patch ``pipeline.llm_client.requests.post`` (that sets ``post`` on this
+    stand-in, scoped to ``llm_client``) or ``pipeline.llm_client.complete``; both
+    win over the refusal. Do not ``monkeypatch.setattr(llm_client, "requests", X)``:
+    ``monkeypatch`` is torn down after this guard, so its undo would put the stale
+    stand-in back for the rest of the session (still a refusal, but a leak). Patch
+    ``requests.post`` on it instead.
     """
     if request.node.get_closest_marker("allow_network"):
         yield
