@@ -19,6 +19,8 @@ maps the code.
    parses the `Things happen` section of the email HTML into
    `ThingsHappenLink(link_text, raw_url, headline_context)`, and the links are
    written to `/persist/my-podcasts/levine-cache/<date>.json`. No job is queued here.
+   This runs after the Levine episode is inserted and swallows every exception,
+   so a failure leaves the Rundown short of Levine links with no error anywhere.
 2. **Enqueue** (systemd timer, Mon-Fri 04:30 ET, or
    `uv run python -m pipeline the-rundown [--date D]`): inserts a
    `pending_the_rundown` row and exits. The consumer is the only executor
@@ -32,16 +34,18 @@ maps the code.
    1 s between requests), persisting the outcome to `levine_fetch.json` for
    retries; routes foreign-policy links to `/persist/my-podcasts/fp-routed-links/`.
 4. **Editor** (`pipeline/things_happen_editor.py`, Gemini Flash-Lite): themes and
-   story selection, written to `plan.json`; then `collection_done.json`. A Gemini
-   failure raises, leaving neither, so the retry re-collects.
+   story selection, written to `plan.json`. A Gemini failure raises before
+   `plan.json` exists, so the retry re-collects.
 5. **Exa enrichment** (collector, `pipeline/exa_client.py`): for selected Levine
    stories whose fetch tier was not `live`, plus any directive the editor flagged
    `needs_exa`. Excludes the article's own domain and the paywall-bypass mirrors
    (`BYPASS_DOMAINS`). Results are appended to the stub, never substituted.
+   `collection_done.json` is written last, after enrichment; together with
+   `plan.json` it makes a retry reuse the collection.
 6. **Writer inputs** (`pipeline/consumer.py:_assemble_writer_inputs`): resolves
    each directive to article text (`__main__.find_rundown_article_source`, via
    `pipeline/article_resolver.py`), builds the ordered `(theme, article_texts)`
-   sections and writes `writer_inputs.json`.
+   sections; the consumer loop then writes `writer_inputs.json`.
 7. **Writer** (`pipeline/rundown_writer.py:generate_rundown_script`): one model
    call; see "Writer details". The consumer writes `script.txt`, `summary.txt` and
    optional `covered.json`.
@@ -88,7 +92,10 @@ CREATE TABLE IF NOT EXISTS pending_the_rundown (
 Retries back off 1m, 2m, 4m, 8m, then 15m, and the row becomes `errored` after
 about 12 hours; reset with the `resetting-errored-daily-jobs` skill. The
 `sqlite3` CLI is not installed: query with `uv run python -c "import sqlite3; ..."`
-(examples in `SKILL.md`).
+(examples in `SKILL.md`). The production table also has a leftover, always-NULL
+`opencode_session_id` column between `process_after` and `created_at` (no
+longer in the `CREATE`; `failure_count` and `last_error` were added by `ALTER`,
+so they come last), so `SELECT *` shows more than the block above.
 
 ## Levine article fetch tiers
 
@@ -98,11 +105,13 @@ headers) and reports a tier:
 | Tier | Meaning | Content the writer gets |
 |------|---------|-------------------------|
 | `live` | HTTP 200 and at least 200 extracted chars | Article body |
-| `paywalled` | HTTP 200 but under 200 chars | Headline only |
-| `http_error` | Non-200 (`http_status` recorded); usually a 403/404 bot block | Headline only |
-| `fetch_error` | Connection, timeout or DNS failure | Headline only |
+| `paywalled` | HTTP 200 but under 200 chars | Stub |
+| `http_error` | Non-200 (`http_status` recorded); usually a 403/404 bot block | Stub |
+| `fetch_error` | Any other exception: connection, timeout, DNS, or extraction after a 200 | Stub |
 
-`headline_only` survives only in `SOURCE_LABELS` for old artifacts. The tier
+The stub is the link's `headline_context` (the sentence around the link in the
+email), plus any Exa coverage appended in stage 5. `headline_only` survives
+only in `SOURCE_LABELS`, for old artifacts and the legacy summarizer path. The tier
 per article is in the work dir's `tiers.json` and drives the Exa trigger; on a
 retry `levine_fetch.json` is reused, re-fetching only `fetch_error` and 429/5xx
 `http_error` (root `AGENTS.md`, "Rundown retries reuse the Levine fetch").
@@ -132,9 +141,12 @@ retry `levine_fetch.json` is reused, re-fetching only `fetch_error` and 429/5xx
 - The `things_happen_*` module names and `process_things_happen_job` predate the
   rename to The Rundown; they are the live code.
 - `pending_things_happen` (in `pipeline/db.py`) belongs to the retired per-email
-  design. Nothing in production writes or reads it; only
-  `test_things_happen_processor.py` uses it. Daily jobs live in
-  `pending_the_rundown`.
+  design; daily jobs live in `pending_the_rundown`. Nothing inserts into it, but
+  it is **not** dead: `process_things_happen_job` calls
+  `mark_things_happen_completed` (an `UPDATE` that matches no row) on every
+  publish, after the episode is inserted. Dropping the table without removing
+  that call makes every publish fail after upload, and the retry publishes a
+  duplicate. Remove the call first (bead `my-podcasts-95y`).
 - `_cleanup_old_work_dirs` still sweeps old `things-happen-*` work dirs.
 - The retired agent design (an OpenCode agent session per job, an xAI/Grok
   client, an `opencode_session_id` column) is gone from the code; its modules

@@ -382,8 +382,11 @@ def _block_real_model_calls(request, _guard_violations):
     ``llm_client`` only, so its refusal names the model call and does not
     depend on any other guard. Tests that exercise the client patch
     ``pipeline.llm_client.requests.post`` (that sets ``post`` on this stand-in,
-    scoped to ``llm_client``) or ``pipeline.llm_client.complete``; both nest
-    inside this guard and win.
+    scoped to ``llm_client``) or ``pipeline.llm_client.complete``; both win
+    over the refusal. Do not ``monkeypatch.setattr(llm_client, "requests", X)``:
+    ``monkeypatch`` is torn down after this guard, so its undo would put the
+    stale stand-in back for the rest of the session (still a refusal, but a
+    leak). Patch ``requests.post`` on it instead.
     """
     if request.node.get_closest_marker("allow_network"):
         yield
