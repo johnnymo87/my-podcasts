@@ -122,27 +122,11 @@ def test_prompt_matches_legacy_rendering_when_there_is_nothing_to_fix():
     assert legacy_block in prompt
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_script(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
-    mock_create.return_value = "ses_123"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
+@patch("pipeline.report_engine.complete")
+def test_generate_script(mock_complete, tmp_path):
     # No <script> tags here would now trip require_tags=True (a separate test
     # pins that refusal below); this test is about the basic happy path.
-    mock_text.return_value = f"<script>{_LONG_SCRIPT}</script>"
+    mock_complete.return_value = f"<script>{_LONG_SCRIPT}</script>"
 
     result = generate_rundown_script(
         sections=[("Tech", ["Article"])],
@@ -152,21 +136,15 @@ def test_generate_script(
 
     assert result.script == _LONG_SCRIPT
     assert result.summary == ""
-    mock_create.assert_called_once()
-    mock_send.assert_called_once()
-    mock_wait.assert_called_once_with("ses_123", timeout=900)
-    mock_delete.assert_called_once_with("ses_123")
+    mock_complete.assert_called_once()
+    assert mock_complete.call_args.kwargs["timeout_s"] == 900
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_script_timeout_raises(
-    mock_create, mock_send, mock_wait, mock_delete, tmp_path
-):
-    mock_create.return_value = "ses_timeout"
-    mock_wait.return_value = False
+@patch("pipeline.report_engine.complete")
+def test_generate_script_timeout_raises(mock_complete, tmp_path):
+    mock_complete.side_effect = RuntimeError(
+        "Rundown report writer: model reply exceeded its deadline"
+    )
 
     try:
         generate_rundown_script(
@@ -176,30 +154,12 @@ def test_generate_script_timeout_raises(
         )
         raise AssertionError("Should have raised RuntimeError")
     except RuntimeError as e:
-        assert "900 seconds" in str(e)
-
-    mock_delete.assert_called_once_with("ses_timeout")
+        assert "deadline" in str(e)
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_script_extracts_script_tags(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
-    mock_create.return_value = "ses_456"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = f"Let me think.\n\n<script>{_LONG_SCRIPT}</script>"
+@patch("pipeline.report_engine.complete")
+def test_generate_script_extracts_script_tags(mock_complete, tmp_path):
+    mock_complete.return_value = f"Let me think.\n\n<script>{_LONG_SCRIPT}</script>"
 
     result = generate_rundown_script(
         sections=[("Tech", ["Article"])],
@@ -211,25 +171,9 @@ def test_generate_script_extracts_script_tags(
     assert result.summary == ""
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_rundown_script_rejects_empty_output(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
-    mock_create.return_value = "ses_empty"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<summary>Today.</summary>\n\n<script>   </script>"
+@patch("pipeline.report_engine.complete")
+def test_generate_rundown_script_rejects_empty_output(mock_complete, tmp_path):
+    mock_complete.return_value = "<summary>Today.</summary>\n\n<script>   </script>"
 
     try:
         generate_rundown_script(
@@ -244,31 +188,15 @@ def test_generate_rundown_script_rejects_empty_output(
     assert not (tmp_path / "raw_writer_output.txt").exists()
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_rundown_returns_writer_output_with_summary(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_generate_rundown_returns_writer_output_with_summary(mock_complete, tmp_path):
     """generate_rundown_script returns WriterOutput with summary when tags present."""
-    mock_create.return_value = "ses_wout"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
     # An untagged remainder used to become the script via the old
     # parse_summary + _extract_script(remainder) fallback. require_tags=True
     # now refuses that shape (a separate test pins the refusal), so this
     # fixture needs a real <script> block to exercise the intended path:
     # summary extraction alongside script extraction.
-    mock_text.return_value = (
+    mock_complete.return_value = (
         f"<summary>Today's summary.</summary>\n\n<script>{_LONG_SCRIPT}</script>"
     )
 
@@ -336,26 +264,10 @@ def test_writer_output_covered_defaults_empty():
     assert wo.covered_headlines == []
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_script_parses_covered_tags(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_generate_script_parses_covered_tags(mock_complete, tmp_path):
     """generate_rundown_script populates covered_headlines from <covered> tags."""
-    mock_create.return_value = "ses_cov"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = (
+    mock_complete.return_value = (
         "<summary>Markets and AI today.</summary>\n\n"
         "<covered>\n"
         "- Deutsche Bank Exposure\n"
@@ -419,28 +331,12 @@ def test_rundown_editor_uses_coverage_ledger_over_scripts(monkeypatch):
         assert "Old script text here" not in prompt_used
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_persists_raw_output_before_parsing(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_persists_raw_output_before_parsing(mock_complete, tmp_path):
     """The raw assistant text is written to raw_writer_output.txt the moment
     it's available, before any parsing happens."""
-    mock_create.return_value = "ses_persist"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
     raw_text = f"<summary>Today's summary.</summary>\n\n<script>{_LONG_SCRIPT}</script>"
-    mock_text.return_value = raw_text
+    mock_complete.return_value = raw_text
 
     result = generate_rundown_script(
         sections=[("Tech", ["Article"])],
@@ -455,21 +351,8 @@ def test_persists_raw_output_before_parsing(
     assert result.summary == "Today's summary."
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_reuses_persisted_output_when_present(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_reuses_persisted_output_when_present(mock_complete, tmp_path):
     """If raw_writer_output.txt already exists, the model is not called."""
     raw_path = tmp_path / "raw_writer_output.txt"
     raw_path.write_text(
@@ -485,28 +368,11 @@ def test_reuses_persisted_output_when_present(
 
     assert result.script == _LONG_SCRIPT
     assert result.summary == "Cached summary."
-    mock_create.assert_not_called()
-    mock_send.assert_not_called()
-    mock_wait.assert_not_called()
-    mock_messages.assert_not_called()
-    mock_delete.assert_not_called()
+    mock_complete.assert_not_called()
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_deletes_persisted_output_on_parse_failure(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_deletes_persisted_output_on_parse_failure(mock_complete, tmp_path):
     """If a persisted file parses to an empty script, the file is deleted
     so the next retry regenerates."""
     raw_path = tmp_path / "raw_writer_output.txt"
@@ -526,19 +392,15 @@ def test_deletes_persisted_output_on_parse_failure(
         assert "empty script" in str(e)
 
     assert not raw_path.exists()
-    mock_create.assert_not_called()
+    mock_complete.assert_not_called()
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_does_not_persist_when_wait_for_idle_times_out(
-    mock_create, mock_send, mock_wait, mock_delete, tmp_path
-):
-    """If wait_for_idle returns False, no raw_writer_output.txt is written."""
-    mock_create.return_value = "ses_timeout_persist"
-    mock_wait.return_value = False
+@patch("pipeline.report_engine.complete")
+def test_does_not_persist_when_model_call_times_out(mock_complete, tmp_path):
+    """If the model call times out, no raw_writer_output.txt is written."""
+    mock_complete.side_effect = RuntimeError(
+        "Rundown report writer: model reply exceeded its deadline"
+    )
 
     try:
         generate_rundown_script(
@@ -548,28 +410,14 @@ def test_does_not_persist_when_wait_for_idle_times_out(
         )
         raise AssertionError("Should have raised RuntimeError")
     except RuntimeError as e:
-        assert "900 seconds" in str(e)
+        assert "deadline" in str(e)
 
     raw_path = tmp_path / "raw_writer_output.txt"
     assert not raw_path.exists()
-    mock_delete.assert_called_once_with("ses_timeout_persist")
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_script_requires_a_script_tag(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_generate_script_requires_a_script_tag(mock_complete, tmp_path):
     """require_tags=True is in force: no <script> tag at all is a loud refusal.
 
     Before this migration, raw model output with no <script> tags at all
@@ -578,10 +426,7 @@ def test_generate_script_requires_a_script_tag(
     is an automated, no-human-in-the-loop publish path, so that fallback must
     now be closed.
     """
-    mock_create.return_value = "ses_notags"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = (
+    mock_complete.return_value = (
         "Let me think about today's stories and how to frame them for the "
         "listener before I write anything down. Still thinking it over."
     )
@@ -598,21 +443,8 @@ def test_generate_script_requires_a_script_tag(
     assert not (tmp_path / "raw_writer_output.txt").exists()
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_script_refuses_leaked_covered_tag(
-    mock_create,
-    mock_send,
-    mock_wait,
-    mock_messages,
-    mock_text,
-    mock_delete,
-    tmp_path,
-):
+@patch("pipeline.report_engine.complete")
+def test_generate_script_refuses_leaked_covered_tag(mock_complete, tmp_path):
     """The <covered> leak guard is in force through this writer.
 
     Only the daily writers emit <covered>, so report_engine's guard for it
@@ -621,10 +453,7 @@ def test_generate_script_refuses_leaked_covered_tag(
     literal <covered> tag (e.g. truncated/mangled tag structure) must be
     refused, not narrated aloud with the tag read as text.
     """
-    mock_create.return_value = "ses_leak"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = (
+    mock_complete.return_value = (
         "<script>Hey listeners, <covered>oops</covered> here is today's "
         "briefing, padded out well past the minimum plausible length so "
         "only the leaked markup guard -- not the length floor -- is what "

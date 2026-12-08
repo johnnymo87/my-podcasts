@@ -4,10 +4,7 @@ import os
 from pathlib import Path
 
 
-# Pigeon daemon discovery endpoint. In a K-serve pool each opencode serve runs
-# its own agent loop, so a session's prompt/poll must reach the serve that OWNS
-# it. After creating a session we ask pigeon GET /route?session_id which serve
-# that is and cache it. Matches the opencode-launch / opencode-send convention.
+# Pigeon daemon endpoint, used by ``pipeline.alerts`` to post to Telegram.
 PIGEON_DAEMON_URL = os.environ.get("PIGEON_DAEMON_URL", "http://127.0.0.1:4731")
 
 
@@ -16,7 +13,7 @@ def daemon_auth_headers() -> dict[str, str]:
 
     Devbox runs the daemon with auth disabled and so needs nothing here, but a
     missing header against an auth-enabled daemon is a 401 -- which silently
-    returns the Telegram noise that ``declare_quiet_origin`` exists to remove.
+    drops the alert it was meant to carry.
     Resolution order matches the ``oc-pool-attach`` convention: env var first,
     then the sops secret file.
     """

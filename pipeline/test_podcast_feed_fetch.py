@@ -218,7 +218,7 @@ def test_enqueue_cli_reports_a_clean_error(monkeypatch):
 
 def test_dry_run_cli_reports_a_clean_error(monkeypatch):
     monkeypatch.setenv("GEMINI_API_KEY", "dummy")
-    monkeypatch.setattr(podcast_report, "check_opencode_serve", lambda: None)
+    monkeypatch.setattr(podcast_report, "check_writer_backend", lambda: None)
     _trickle(monkeypatch)
     result = CliRunner().invoke(
         main_mod.cli,

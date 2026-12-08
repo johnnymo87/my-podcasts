@@ -1,14 +1,16 @@
-"""Shared opencode-serve mechanics for every spoken-briefing writer.
+"""Shared model-call mechanics for every spoken-briefing writer.
 
-These mechanics -- create a session, send one instruction, wait for idle,
-read the last assistant message, pull ``<summary>``/``<script>`` out of it,
-always delete the session -- existed in four near-identical copies:
+These mechanics -- send one instruction to the model, read the reply, pull
+``<summary>``/``<script>`` out of it -- existed in four near-identical copies:
 ``pipeline/chinatalk_writer.py``, ``pipeline/yglesias_writer.py``,
 ``pipeline/report_writer.py``, and a variant in ``pipeline/rundown_writer.py``.
 This module is their single home. Later migrations delegate each of those
 writers to ``run_report_prompt`` instead of re-implementing it.
 
-Leaf module: imports only ``pipeline.opencode_client`` (plus stdlib), so any
+The model call itself is ``pipeline.llm_client.complete`` (one direct Anthropic
+Messages API call, bead ``my-podcasts-5fv``).
+
+Leaf module: imports only ``pipeline.llm_client`` (plus stdlib), so any
 writer can depend on this module without an import cycle.
 """
 
@@ -19,14 +21,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from pipeline.opencode_client import (
-    create_session,
-    delete_session,
-    get_last_assistant_text,
-    get_messages,
-    send_prompt_async,
-    wait_for_idle,
-)
+from pipeline.llm_client import complete
 
 
 WRITER_TIMEOUT_SECONDS = 900
@@ -255,15 +250,14 @@ def extract_summary(text: str) -> str:
 
 
 def fetch_report_text(instruction: str, *, label: str) -> str:
-    """Run one instruction through opencode-serve and return the raw reply.
+    """Run one instruction through the model and return the raw reply.
 
-    Owns the session lifecycle ONLY -- create session, send ``instruction``,
-    wait up to ``WRITER_TIMEOUT_SECONDS`` for the reply, read the last
-    assistant message, ``.strip()`` it, and return it verbatim. It does no
-    parsing and applies none of the publish-boundary refusals; those live in
-    ``parse_report``. The session is always deleted in a ``finally``, on
-    success, on timeout, or on any exception raised while talking to
-    opencode-serve.
+    Owns the model call ONLY -- send ``instruction``, wait up to
+    ``WRITER_TIMEOUT_SECONDS`` of wall-clock time for the reply, ``.strip()``
+    it, and return it verbatim. It does no parsing and applies none of the
+    publish-boundary refusals; those live in ``parse_report``. A failed call,
+    a timeout, or a reply that did not finish normally raises
+    (``llm_client.LLMError``, a ``RuntimeError``).
 
     This function exists as its own seam (rather than being fused with
     parsing, as it used to be inside a single ``run_report_prompt``) so a
@@ -274,20 +268,13 @@ def fetch_report_text(instruction: str, *, label: str) -> str:
     that need exactly this (the daily writers).
 
     ``label`` names the caller (a feed slug or writer style) in the raised
-    timeout error, so a failure log line points at the right pipeline.
+    error, so a failure log line points at the right pipeline.
     """
-    session_id = create_session()
-    try:
-        send_prompt_async(session_id, instruction)
-        if not wait_for_idle(session_id, timeout=WRITER_TIMEOUT_SECONDS):
-            raise RuntimeError(
-                f"{label} report writer did not complete within "
-                f"{WRITER_TIMEOUT_SECONDS} seconds"
-            )
-        messages = get_messages(session_id)
-        return get_last_assistant_text(messages).strip()
-    finally:
-        delete_session(session_id)
+    return complete(
+        instruction,
+        timeout_s=WRITER_TIMEOUT_SECONDS,
+        label=f"{label} report writer",
+    ).strip()
 
 
 def parse_report(
@@ -397,9 +384,9 @@ def run_report_prompt(
     min_chars: int = 0,
     require_tags: bool = False,
 ) -> ReportOutput:
-    """Run one instruction through opencode-serve and parse the result.
+    """Run one instruction through the model and parse the result.
 
-    This is literally the composition of ``fetch_report_text`` (session
+    This is literally the composition of ``fetch_report_text`` (model call
     lifecycle) and ``parse_report`` (extraction plus every publish-boundary
     refusal) -- nothing else happens here. It exists so existing callers
     (``transcript_report.py``, ``report_writer.py``) keep one call with an

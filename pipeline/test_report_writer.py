@@ -60,19 +60,9 @@ def test_extract_summary_with_tags_returns_inner_text():
     assert result == "Two sentences."
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_report_extracts_and_passes_paper_style(
-    mock_create, mock_send, mock_wait, mock_msgs, mock_text, mock_del
-):
-    mock_create.return_value = "sess"
-    mock_wait.return_value = True
-    mock_msgs.return_value = []
-    mock_text.return_value = (
+@patch("pipeline.report_engine.complete")
+def test_generate_report_extracts_and_passes_paper_style(mock_complete):
+    mock_complete.return_value = (
         "<summary>Two sentence summary.</summary>"
         "<script>The full spoken script.</script>"
     )
@@ -82,39 +72,21 @@ def test_generate_report_extracts_and_passes_paper_style(
     assert isinstance(out, ReportOutput)
     assert out.script == "The full spoken script."
     assert out.summary == "Two sentence summary."
-    sent = mock_send.call_args.args[1]
+    sent = mock_complete.call_args.args[0]
     assert ("paper" in sent.lower()) or ("research" in sent.lower())
     assert "Jane Doe" in sent
-    mock_del.assert_called_once()  # session cleaned up
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_report_rejects_empty_script(
-    mock_create, mock_send, mock_wait, mock_msgs, mock_text, mock_del
-):
-    mock_create.return_value = "sess"
-    mock_wait.return_value = True
-    mock_msgs.return_value = []
-    mock_text.return_value = "<summary>x</summary><script>   </script>"
+@patch("pipeline.report_engine.complete")
+def test_generate_report_rejects_empty_script(mock_complete):
+    mock_complete.return_value = "<summary>x</summary><script>   </script>"
     with pytest.raises(RuntimeError):
         generate_report(body="b", subject="s", style="interview")
-    mock_del.assert_called_once()
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_generate_report_times_out_and_cleans_up(
-    mock_create, mock_send, mock_wait, mock_del
-):
-    mock_create.return_value = "sess"
-    mock_wait.return_value = False  # never idle
-    with pytest.raises(RuntimeError):
+@patch("pipeline.report_engine.complete")
+def test_generate_report_times_out(mock_complete):
+    mock_complete.side_effect = RuntimeError("model reply exceeded its deadline")
+    with pytest.raises(RuntimeError, match="deadline"):
         generate_report(body="b", subject="s")
-    mock_del.assert_called_once_with("sess")
+    assert mock_complete.call_args.kwargs["timeout_s"] == 900

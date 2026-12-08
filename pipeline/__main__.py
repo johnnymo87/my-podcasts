@@ -1875,8 +1875,8 @@ def podcast_report_dry_run_command(
         raise click.ClickException("GEMINI_API_KEY is not set; transcription needs it.")
 
     try:
-        podcast_report.check_opencode_serve()
-    except podcast_report.OpencodeUnavailableError as exc:
+        podcast_report.check_writer_backend()
+    except podcast_report.WriterUnavailableError as exc:
         raise click.ClickException(str(exc)) from exc
 
     if not logging.getLogger().handlers:

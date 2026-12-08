@@ -98,102 +98,54 @@ def test_extract_summary_picks_longest_block():
     assert extract_summary(raw).startswith("Real summary sentence.")
 
 
-# --- session mechanics ---
+# --- model-call mechanics ---
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_happy_path(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
-    mock_create.return_value = "ses_1"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<summary>Brief.</summary>\n<script>Spoken words.</script>"
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_happy_path(mock_complete):
+    mock_complete.return_value = (
+        "<summary>Brief.</summary>\n<script>Spoken words.</script>"
+    )
 
     result = run_report_prompt("INSTRUCTION", label="chinatalk")
 
     assert result == ReportOutput(script="Spoken words.", summary="Brief.")
-    mock_send.assert_called_once_with("ses_1", "INSTRUCTION")
-    mock_wait.assert_called_once_with("ses_1", timeout=900)
-    mock_delete.assert_called_once_with("ses_1")
+    mock_complete.assert_called_once_with(
+        "INSTRUCTION", timeout_s=900, label="chinatalk report writer"
+    )
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_timeout_raises_and_cleans_up(
-    mock_create, mock_send, mock_wait, mock_delete
-):
-    mock_create.return_value = "ses_timeout"
-    mock_wait.return_value = False
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_model_failure_propagates(mock_complete):
+    mock_complete.side_effect = RuntimeError(
+        "silver report writer: model reply exceeded its deadline"
+    )
 
-    with pytest.raises(RuntimeError, match="silver .*900 seconds"):
+    with pytest.raises(RuntimeError, match="silver report writer.*deadline"):
         run_report_prompt("INSTRUCTION", label="silver")
 
-    mock_delete.assert_called_once_with("ses_timeout")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_empty_script_raises(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
-    mock_create.return_value = "ses_empty"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<summary>Anything.</summary>\n\n<script>   </script>"
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_empty_script_raises(mock_complete):
+    mock_complete.return_value = "<summary>Anything.</summary>\n\n<script>   </script>"
 
     with pytest.raises(RuntimeError, match="empty script"):
         run_report_prompt("INSTRUCTION", label="yglesias")
 
-    mock_delete.assert_called_once_with("ses_empty")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_min_chars_rejects_short_script(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_min_chars_rejects_short_script(mock_complete):
     """min_chars is opt-in: emptiness is the wrong test on a publish path."""
-    mock_create.return_value = "ses_short"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<script>Too short to be an episode.</script>"
+    mock_complete.return_value = "<script>Too short to be an episode.</script>"
 
     with pytest.raises(RuntimeError, match="too short to be real"):
         run_report_prompt("INSTRUCTION", label="silver", min_chars=500)
 
-    mock_delete.assert_called_once_with("ses_short")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_default_has_no_length_floor(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_default_has_no_length_floor(mock_complete):
     """Default min_chars=0 preserves report_writer's existing behavior."""
-    mock_create.return_value = "ses_default"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<script>Short but allowed.</script>"
+    mock_complete.return_value = "<script>Short but allowed.</script>"
 
     result = run_report_prompt("INSTRUCTION", label="paper")
 
@@ -216,169 +168,73 @@ def test_run_report_prompt_default_has_no_length_floor(
         ),
     ],
 )
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_rejects_leaked_markup(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete, raw_text
-):
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_rejects_leaked_markup(mock_complete, raw_text):
     """Reproduces the review's confirmed cases: malformed model output that
     extract_script cannot cleanly resolve must fail loudly, not ship to TTS.
     """
-    mock_create.return_value = "ses_leak"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = raw_text
+    mock_complete.return_value = raw_text
 
     with pytest.raises(RuntimeError, match="leaked markup"):
         run_report_prompt("INSTRUCTION", label="silver")
 
-    mock_delete.assert_called_once_with("ses_leak")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_leaked_markup_checked_before_min_chars(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_leaked_markup_checked_before_min_chars(mock_complete):
     """A leaked-markup script that would also clear min_chars must still be
     rejected for the markup, not silently accepted because it's long enough.
     """
-    mock_create.return_value = "ses_leak_long"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = (
+    mock_complete.return_value = (
         "<summary>Long prose. " + "padding word " * 80 + "</summarywhoops"
     )
 
     with pytest.raises(RuntimeError, match="leaked markup"):
         run_report_prompt("INSTRUCTION", label="silver", min_chars=500)
 
-    mock_delete.assert_called_once_with("ses_leak_long")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_uppercase_tags_do_not_trip_the_leak_guard(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
+@patch("pipeline.report_engine.complete")
+def test_run_report_prompt_uppercase_tags_do_not_trip_the_leak_guard(mock_complete):
     """Fix 2 (case-insensitivity) and fix 1 (leak guard) must not interact
     badly: a cleanly-extracted uppercase-tagged script must NOT be rejected.
     """
-    mock_create.return_value = "ses_upper"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<SCRIPT>Real script here.</SCRIPT>"
+    mock_complete.return_value = "<SCRIPT>Real script here.</SCRIPT>"
 
     result = run_report_prompt("INSTRUCTION", label="silver")
 
     assert result.script == "Real script here."
 
 
-# --- cleanup guarantee under mid-try exceptions ---
+# --- fetch_report_text: the model call in isolation ---
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_cleans_up_when_send_prompt_raises(
-    mock_create, mock_send, mock_delete
-):
-    mock_create.return_value = "ses_send_fail"
-    mock_send.side_effect = RuntimeError("network boom")
-
-    with pytest.raises(RuntimeError, match="network boom"):
-        run_report_prompt("INSTRUCTION", label="silver")
-
-    mock_delete.assert_called_once_with("ses_send_fail")
-
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_run_report_prompt_cleans_up_when_get_messages_raises(
-    mock_create, mock_send, mock_wait, mock_messages, mock_delete
-):
-    mock_create.return_value = "ses_messages_fail"
-    mock_wait.return_value = True
-    mock_messages.side_effect = RuntimeError("api boom")
-
-    with pytest.raises(RuntimeError, match="api boom"):
-        run_report_prompt("INSTRUCTION", label="silver")
-
-    mock_delete.assert_called_once_with("ses_messages_fail")
-
-
-# --- fetch_report_text: session lifecycle in isolation ---
-
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_fetch_report_text_returns_stripped_text_and_deletes_session(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
-):
-    mock_create.return_value = "ses_fetch"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "  raw model output  "
+@patch("pipeline.report_engine.complete")
+def test_fetch_report_text_returns_stripped_text(mock_complete):
+    mock_complete.return_value = "  raw model output  "
 
     result = fetch_report_text("INSTRUCTION", label="chinatalk")
 
     assert result == "raw model output"
-    mock_send.assert_called_once_with("ses_fetch", "INSTRUCTION")
-    mock_wait.assert_called_once_with("ses_fetch", timeout=900)
-    mock_delete.assert_called_once_with("ses_fetch")
+    mock_complete.assert_called_once_with(
+        "INSTRUCTION", timeout_s=900, label="chinatalk report writer"
+    )
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_fetch_report_text_deletes_session_on_timeout(
-    mock_create, mock_send, mock_wait, mock_delete
-):
-    mock_create.return_value = "ses_fetch_timeout"
-    mock_wait.return_value = False
+@patch("pipeline.report_engine.complete")
+def test_fetch_report_text_propagates_timeout(mock_complete):
+    mock_complete.side_effect = RuntimeError(
+        "silver report writer: model reply exceeded its deadline"
+    )
 
-    with pytest.raises(RuntimeError, match="silver .*900 seconds"):
+    with pytest.raises(RuntimeError, match="silver .*deadline"):
         fetch_report_text("INSTRUCTION", label="silver")
 
-    mock_delete.assert_called_once_with("ses_fetch_timeout")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
-def test_fetch_report_text_deletes_session_when_get_messages_raises(
-    mock_create, mock_send, mock_wait, mock_messages, mock_delete
-):
-    mock_create.return_value = "ses_fetch_boom"
-    mock_wait.return_value = True
-    mock_messages.side_effect = RuntimeError("api boom")
+@patch("pipeline.report_engine.complete")
+def test_fetch_report_text_propagates_api_errors(mock_complete):
+    mock_complete.side_effect = RuntimeError("api boom")
 
     with pytest.raises(RuntimeError, match="api boom"):
         fetch_report_text("INSTRUCTION", label="silver")
-
-    mock_delete.assert_called_once_with("ses_fetch_boom")
 
 
 # --- parse_report: evidence-table shapes (plan's measured A-E) ---

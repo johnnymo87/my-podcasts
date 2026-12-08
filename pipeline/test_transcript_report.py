@@ -110,35 +110,20 @@ def test_build_report_prompt_rejects_unknown_feed():
         build_report_prompt(body="b", subject="s", feed_slug="levine")
 
 
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
+@patch("pipeline.report_engine.complete")
 def test_generate_report_enforces_the_length_floor(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
+    mock_complete,
 ):
     """A placeholder script must not replace a real transcript body."""
-    mock_create.return_value = "ses_x"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
-    mock_text.return_value = "<script>...</script>"
+    mock_complete.return_value = "<script>...</script>"
 
     with pytest.raises(RuntimeError, match="too short to be real"):
         generate_report(body="b", subject="s", feed_slug="chinatalk")
 
-    mock_delete.assert_called_once_with("ses_x")
 
-
-@patch("pipeline.report_engine.delete_session")
-@patch("pipeline.report_engine.get_last_assistant_text")
-@patch("pipeline.report_engine.get_messages")
-@patch("pipeline.report_engine.wait_for_idle")
-@patch("pipeline.report_engine.send_prompt_async")
-@patch("pipeline.report_engine.create_session")
+@patch("pipeline.report_engine.complete")
 def test_generate_report_refuses_output_with_no_script_tag(
-    mock_create, mock_send, mock_wait, mock_messages, mock_text, mock_delete
+    mock_complete,
 ):
     """A reply with no <script> tag must refuse, not narrate raw reasoning.
 
@@ -149,16 +134,11 @@ def test_generate_report_refuses_output_with_no_script_tag(
     in place of the post. This module's contract is re-raise-over-degrade, so
     the correct outcome is no episode and a redelivery.
     """
-    mock_create.return_value = "ses_x"
-    mock_wait.return_value = True
-    mock_messages.return_value = [{"role": "assistant", "parts": []}]
     # Long enough to clear _MIN_SCRIPT_CHARS, so only require_tags can catch it.
-    mock_text.return_value = "Here is my reasoning about the transcript. " * 200
+    mock_complete.return_value = "Here is my reasoning about the transcript. " * 200
 
     with pytest.raises(RuntimeError, match="no trustworthy <script> markup"):
         generate_report(body="b", subject="s", feed_slug="chinatalk")
-
-    mock_delete.assert_called_once_with("ses_x")
 
 
 # --- Audio report (The Argument, from our own ASR of the public audio) -----

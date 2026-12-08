@@ -1,13 +1,13 @@
 ---
 name: operating-things-happen-digest
-description: Use when debugging The Rundown writer and collection path, especially opencode timeouts, reused collection artifacts, empty script output, or delayed daily episodes.
+description: Use when debugging The Rundown writer and collection path, especially writer (model call) timeouts, reused collection artifacts, empty script output, or delayed daily episodes.
 ---
 
 # Operating The Rundown Writer Path
 
 ## How it works
 
-The Rundown daily job collects Levine, Semafor, and Zvi content into a work dir, writes `plan.json`, enriches selected stories, then generates a script through the shared `opencode-serve` daemon. On success, the consumer writes `script.txt`, `summary.txt`, and optional `covered.json`, then hands the script to TTS + publish.
+The Rundown daily job collects Levine, Semafor, and Zvi content into a work dir, writes `plan.json`, enriches selected stories, then generates a script with one model call (`pipeline/llm_client.py`: Anthropic Messages API through the local TeamClaude proxy on `127.0.0.1:3457`, model `claude-opus-5-5`; OpenCode serve was retired on 2026-12-07, bead `my-podcasts-5fv`). On success, the consumer writes `script.txt`, `summary.txt`, and optional `covered.json`, then hands the script to TTS + publish.
 
 Recent hardening changed the operational behavior:
 - Rundown writer timeout is now 900 seconds
@@ -55,16 +55,13 @@ curl -sI https://podcast.mohrbacher.dev/feeds/the-rundown.xml | head -3
 
 Expected healthy state:
 - Service is `active (running)`
-- Shared opencode-serve is healthy: `curl -s http://127.0.0.1:4096/global/health`
+- The model proxy answers: `curl -s -o /dev/null -w '%{http_code}\n' http://127.0.0.1:3457/` (any code below 500; it has no health route, 404 is normal)
 - Pending jobs transition from `pending` to `completed` after the writer + TTS path finishes
 - Feed returns `200`
 
 ### Check if the writer is currently running
 
 ```bash
-# Check for active sessions on the shared opencode server
-curl -s http://127.0.0.1:4096/session | python3 -m json.tool
-
 # Check current retry state for the latest job
 uv run python -c "
 import sqlite3
@@ -204,15 +201,13 @@ print('All pending jobs marked as due now')
 
 ## Failure modes
 
-### Shared opencode-serve is down
-- Check: `systemctl status opencode-serve.service --no-pager`
-- Health: `curl -s http://127.0.0.1:4096/global/health`
-- Restart: `sudo systemctl restart opencode-serve.service`
-- The consumer will log errors and retry on the next poll cycle.
+### The model proxy is down or refusing
+- The writer calls the TeamClaude proxy (`teamclaude.service`, `127.0.0.1:3457`), which goose-serve also uses. It is a workstation unit: report it rather than restarting it from here.
+- Errors read `<label> report writer: model request failed/returned HTTP ...`; the call retries transient failures (connection, 429, 5xx, overloaded) 3 times inside its 900 s deadline, then the job backs off and retries as usual.
 
 ### Writer times out or returns empty output
 - Check logs: `journalctl -u my-podcasts-consumer --since today --no-pager | rg "Failed Rundown job|retry #|empty script|900 seconds"`
-- Check opencode-serve logs: `journalctl -u opencode-serve.service -n 50 --no-pager`
+- A reply that stopped early (`stop_reason=max_tokens` etc.) is refused, never parsed as a half script.
 - Retries now back off automatically and preserve collection artifacts for reuse.
 
 ### Job stays pending

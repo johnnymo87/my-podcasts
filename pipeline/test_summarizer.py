@@ -25,39 +25,15 @@ def test_build_prompt_includes_all_articles() -> None:
     assert "headline alone" in prompt.lower()
 
 
-def test_generate_briefing_calls_opencode(monkeypatch) -> None:
-    """Verify that generate_briefing_script uses the opencode client."""
-    monkeypatch.setattr(
-        "pipeline.summarizer.create_session",
-        lambda directory=None: "sess-sum",
-    )
-    monkeypatch.setattr(
-        "pipeline.summarizer.send_prompt_async",
-        lambda session_id, text: None,
-    )
-    monkeypatch.setattr(
-        "pipeline.summarizer.wait_for_idle",
-        lambda session_id, timeout=120: True,
-    )
-    monkeypatch.setattr(
-        "pipeline.summarizer.get_messages",
-        lambda session_id: [
-            {"role": "user", "parts": [{"type": "text", "text": "prompt"}]},
-            {
-                "role": "assistant",
-                "parts": [
-                    {
-                        "type": "text",
-                        "text": "Here is your briefing script about today's news.",
-                    },
-                ],
-            },
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.summarizer.delete_session",
-        lambda session_id: None,
-    )
+def test_generate_briefing_calls_model(monkeypatch) -> None:
+    """Verify that generate_briefing_script uses the model client."""
+    calls: list[tuple[str, float, str]] = []
+
+    def _fake_complete(prompt, *, timeout_s, label):
+        calls.append((prompt, timeout_s, label))
+        return "  Here is your briefing script about today's news.  "
+
+    monkeypatch.setattr("pipeline.summarizer.complete", _fake_complete)
 
     articles = [
         FetchedArticle(
@@ -65,4 +41,7 @@ def test_generate_briefing_calls_opencode(monkeypatch) -> None:
         ),
     ]
     result = generate_briefing_script(articles, date_str="2026-02-26")
-    assert "briefing script" in result
+    assert result == "Here is your briefing script about today's news."
+    assert len(calls) == 1
+    assert "Test content." in calls[0][0]
+    assert calls[0][1] == 300
