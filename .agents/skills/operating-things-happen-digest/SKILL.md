@@ -219,10 +219,10 @@ print('All pending jobs marked as due now')
 ## Deep checks
 
 See `REFERENCE.md` for:
-- Article fetcher fallback chain debugging
-- Writer prompt location and customization
-- Database schema details
-- New module reference
+- The stage-by-stage flow and module map
+- Levine article fetch tiers
+- Writer prompt location and model-call details
+- The `pending_the_rundown` schema and the legacy names still in the code
 
 For shared FP Digest / Rundown incident handling, also use `.agents/skills/operating-daily-podcast-jobs/SKILL.md`.
 

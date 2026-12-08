@@ -12,6 +12,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
+import requests
 
 
 _PERSIST = "/persist"
@@ -350,6 +351,52 @@ def _block_real_telegram_posts(request, _guard_violations):
             "pipeline.alerts.send_alert (or requests.post) in your test.",
         ),
     ):
+        yield
+
+
+class _GuardedRequests:
+    """Stand-in for the ``requests`` module as ``pipeline.llm_client`` sees it.
+
+    ``post`` is the guard; every other attribute (``RequestException``,
+    ``Response``, ...) is the real module's.
+    """
+
+    def __init__(self, post):
+        self.post = post
+
+    def __getattr__(self, name):
+        return getattr(requests, name)
+
+
+@pytest.fixture(autouse=True)
+def _block_real_model_calls(request, _guard_violations):
+    """No test may make a real model call through ``pipeline.llm_client``.
+
+    ``llm_client`` posts to the live TeamClaude proxy (``127.0.0.1:3457``), which
+    answers on this host with no key in the test env, so an unpatched writer
+    test would spend real Opus tokens and might even pass.
+
+    The other HTTP guards patch the *shared* ``requests`` module (``pipeline.alerts.requests``
+    is ``requests``), so they cover each other's calls by accident and name the
+    wrong culprit. This guard instead replaces the ``requests`` name inside
+    ``llm_client`` only, so its refusal names the model call and does not
+    depend on any other guard. Tests that exercise the client patch
+    ``pipeline.llm_client.requests.post`` (that sets ``post`` on this stand-in,
+    scoped to ``llm_client``) or ``pipeline.llm_client.complete``; both nest
+    inside this guard and win.
+    """
+    if request.node.get_closest_marker("allow_network"):
+        yield
+        return
+    guarded = _GuardedRequests(
+        _refusal(
+            _guard_violations,
+            "Test attempted a real model call (pipeline.llm_client -> "
+            "TeamClaude proxy; real Opus spend). Patch pipeline.llm_client.complete "
+            "or pipeline.llm_client.requests.post in your test.",
+        )
+    )
+    with patch("pipeline.llm_client.requests", guarded):
         yield
 
 
