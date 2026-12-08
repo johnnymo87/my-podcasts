@@ -237,3 +237,37 @@ def test_genai_client_stub_by_a_test_wins_over_the_guard(_guard_violations):
         genai.Client(api_key="k")
     assert stub.called
     assert _guard_violations == []
+
+
+def test_unpatched_model_call_is_refused_and_recorded(_guard_violations):
+    """``llm_client.complete`` posts to the live TeamClaude proxy (real Opus spend).
+
+    The guard must name the model call (not some other transport that happens to
+    share ``requests``), and it must record the refusal so a caller that catches
+    the exception still fails at teardown.
+    """
+    import requests
+
+    from pipeline import llm_client
+
+    with pytest.raises(AssertionError, match="real model call"):
+        llm_client.complete("hi", timeout_s=5, label="guard-probe")
+    assert len(_guard_violations) == 1
+    assert "pipeline.llm_client" in _guard_violations[0]
+    # Scoped to llm_client: the guard is not installed on the shared requests module.
+    assert requests.post is not llm_client.requests.post
+    _guard_violations.clear()  # provoked on purpose
+
+
+def test_swallowed_model_call_refusal_is_still_recorded(_guard_violations):
+    """The writers wrap the call (``report_engine``); a caught refusal must still
+    be on the record that fails the test at teardown."""
+    from pipeline import llm_client
+
+    try:
+        llm_client.complete("hi", timeout_s=5, label="guard-probe")
+    except Exception:
+        pass
+    assert len(_guard_violations) == 1
+    assert "real model call" in _guard_violations[0]
+    _guard_violations.clear()  # provoked on purpose
