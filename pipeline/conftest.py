@@ -335,8 +335,8 @@ def _block_real_telegram_posts(request, _guard_violations):
     for callers that do not patch it - they observe a ``False`` return, exactly
     as they would when the daemon is down.
 
-    ``test_alerts.py`` and ``test_opencode_client.py`` patch this same target
-    themselves to exercise the transport; their patches nest inside this one and
+    ``test_alerts.py`` patches this same target
+    itself to exercise the transport; its patches nest inside this one and
     take precedence, so they are unaffected.
     """
     if request.node.get_closest_marker("allow_network"):

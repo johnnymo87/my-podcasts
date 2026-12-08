@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any
 import httpx
 import requests
 
-from pipeline import opencode_client, tts
+from pipeline import llm_client, tts
 from pipeline.podcast_download import download_enclosure
 from pipeline.podcast_feed import PodcastItem, parse_podcast_feed
 from pipeline.podcast_transcribe import (
@@ -59,7 +59,7 @@ class ItemNotFoundError(LookupError):
     pass
 
 
-class OpencodeUnavailableError(RuntimeError):
+class WriterUnavailableError(RuntimeError):
     pass
 
 
@@ -90,21 +90,27 @@ def default_work_dir(source_key: str, guid: str) -> Path:
     return DRY_RUN_ROOT / source_key / digest
 
 
-def check_opencode_serve() -> None:
-    """Fail fast if the opencode serve the writer needs is not answering.
+def check_writer_backend() -> None:
+    """Fail fast if the model proxy the writer needs is not answering.
 
     The writer is the last, and (up to 900 s) slowest, stage; discovering a dead
-    serve only after the paid transcription would waste it.
+    proxy only after the paid transcription would waste it. Any HTTP answer
+    below 500 counts as up: the proxy has no health route, and a 404 still
+    proves it is listening.
     """
-    base = opencode_client.OPENCODE_URL.rstrip("/")
+    base = llm_client.base_url()
     try:
-        resp = requests.get(f"{base}/global/health", timeout=_SERVE_HEALTH_TIMEOUT_S)
-        resp.raise_for_status()
+        resp = requests.get(f"{base}/", timeout=_SERVE_HEALTH_TIMEOUT_S)
     except requests.RequestException as exc:
-        raise OpencodeUnavailableError(
-            f"opencode serve at {base} is not answering ({type(exc).__name__}: "
+        raise WriterUnavailableError(
+            f"model proxy at {base} is not answering ({type(exc).__name__}: "
             f"{exc}); the report writer needs it"
         ) from exc
+    if resp.status_code >= 500:
+        raise WriterUnavailableError(
+            f"model proxy at {base} answered HTTP {resp.status_code}; "
+            "the report writer needs it"
+        )
 
 
 class FeedFetchError(httpx.HTTPError):
@@ -456,7 +462,7 @@ def run_episode_to_script(
     (work_dir / SCRIPT_NAME).unlink(missing_ok=True)
     (work_dir / SUMMARY_NAME).unlink(missing_ok=True)
     stage("write")
-    say("Writing report (opencode-serve) ...")
+    say("Writing report (model) ...")
     report = write_report(
         transcript=transcript,
         title=item.title,

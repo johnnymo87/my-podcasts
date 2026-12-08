@@ -73,7 +73,7 @@ def test_process_things_happen_job_end_to_end(
         ],
     )
 
-    # Mock opencode run (LLM)
+    # Mock the model call (LLM)
     monkeypatch.setattr(
         "pipeline.things_happen_processor.generate_briefing_script",
         lambda articles, date_str: "Here is the briefing script for today." + _FILLER,

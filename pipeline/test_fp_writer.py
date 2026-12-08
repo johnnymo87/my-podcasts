@@ -56,42 +56,22 @@ def test_build_fp_prompt_no_context_scripts() -> None:
     assert "2026-03-06" in prompt
 
 
+def _fake_model(monkeypatch, *, text=None, exc=None) -> list[dict]:
+    """Patch the model call report_engine makes; return the recorded calls."""
+    calls: list[dict] = []
+
+    def _complete(prompt, *, timeout_s, label):
+        calls.append({"prompt": prompt, "timeout_s": timeout_s, "label": label})
+        if exc is not None:
+            raise exc
+        return text
+
+    monkeypatch.setattr("pipeline.report_engine.complete", _complete)
+    return calls
+
+
 def test_generate_fp_script(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session",
-        lambda directory=None: "sess-fp",
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.send_prompt_async",
-        lambda session_id, text: None,
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle",
-        lambda session_id, timeout=900: True,
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_messages",
-        lambda session_id: [
-            {"role": "user", "parts": [{"type": "text", "text": "prompt"}]},
-            {
-                "role": "assistant",
-                "parts": [
-                    {
-                        "type": "text",
-                        "text": f"<script>{_LONG_SCRIPT}</script>",
-                    },
-                ],
-            },
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_last_assistant_text",
-        lambda messages: messages[-1]["parts"][0]["text"],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.delete_session",
-        lambda session_id: None,
-    )
+    _fake_model(monkeypatch, text=f"<script>{_LONG_SCRIPT}</script>")
 
     themes = ["Iran Nuclear Deal"]
     articles_by_theme = {"Iran Nuclear Deal": ["Iran talks resumed in Vienna."]}
@@ -107,37 +87,10 @@ def test_generate_fp_returns_writer_output_with_summary(monkeypatch, tmp_path) -
     """generate_fp_script returns WriterOutput with summary when tags present."""
     from pipeline.rundown_writer import WriterOutput
 
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session", lambda directory=None: "sess-fp-sum"
+    _fake_model(
+        monkeypatch,
+        text=f"<summary>FP summary.</summary>\n\n<script>{_LONG_SCRIPT}</script>",
     )
-    monkeypatch.setattr(
-        "pipeline.report_engine.send_prompt_async", lambda sid, text: None
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle", lambda sid, timeout=900: True
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_messages",
-        lambda sid: [
-            {
-                "role": "assistant",
-                "parts": [
-                    {
-                        "type": "text",
-                        "text": (
-                            f"<summary>FP summary.</summary>\n\n<script>{_LONG_SCRIPT}"
-                            "</script>"
-                        ),
-                    }
-                ],
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_last_assistant_text",
-        lambda messages: messages[-1]["parts"][0]["text"],
-    )
-    monkeypatch.setattr("pipeline.report_engine.delete_session", lambda sid: None)
 
     result = generate_fp_script(
         themes=["Iran"],
@@ -151,72 +104,26 @@ def test_generate_fp_returns_writer_output_with_summary(monkeypatch, tmp_path) -
 
 
 def test_generate_fp_script_timeout(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session",
-        lambda directory=None: "sess-fp-timeout",
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.send_prompt_async",
-        lambda session_id, text: None,
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle",
-        lambda session_id, timeout=900: False,
-    )
-    deleted: list[str] = []
-    monkeypatch.setattr(
-        "pipeline.report_engine.delete_session",
-        lambda session_id: deleted.append(session_id),
+    calls = _fake_model(
+        monkeypatch,
+        exc=RuntimeError("FP report writer: model reply exceeded its deadline"),
     )
 
     themes = ["Iran Nuclear Deal"]
     articles_by_theme = {"Iran Nuclear Deal": ["Iran talks resumed."]}
 
-    with pytest.raises(RuntimeError, match="900 seconds"):
+    with pytest.raises(RuntimeError, match="deadline"):
         generate_fp_script(
             themes, articles_by_theme, date_str="2026-03-06", work_dir=tmp_path
         )
 
-    # delete_session must be called in finally block even on error
-    assert "sess-fp-timeout" in deleted
+    assert calls[0]["timeout_s"] == 900
 
 
 def test_generate_fp_script_rejects_empty_output(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session",
-        lambda directory=None: "sess-fp-empty",
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.send_prompt_async",
-        lambda session_id, text: None,
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle",
-        lambda session_id, timeout=900: True,
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_messages",
-        lambda session_id: [
-            {
-                "role": "assistant",
-                "parts": [
-                    {
-                        "type": "text",
-                        "text": (
-                            "<summary>FP summary.</summary>\n\n<script>   </script>"
-                        ),
-                    }
-                ],
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_last_assistant_text",
-        lambda messages: messages[-1]["parts"][0]["text"],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.delete_session",
-        lambda session_id: None,
+    _fake_model(
+        monkeypatch,
+        text="<summary>FP summary.</summary>\n\n<script>   </script>",
     )
 
     with pytest.raises(RuntimeError, match="empty script"):
@@ -230,33 +137,8 @@ def test_generate_fp_script_rejects_empty_output(monkeypatch, tmp_path) -> None:
 
 
 def test_persists_fp_raw_output_before_parsing(monkeypatch, tmp_path) -> None:
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session", lambda directory=None: "ses_persist"
-    )
-    monkeypatch.setattr("pipeline.report_engine.send_prompt_async", lambda sid, t: None)
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle", lambda sid, timeout=900: True
-    )
     raw_text = f"<summary>FP summary.</summary>\n\n<script>{_LONG_SCRIPT}</script>"
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_messages",
-        lambda sid: [
-            {
-                "role": "assistant",
-                "parts": [
-                    {
-                        "type": "text",
-                        "text": raw_text,
-                    }
-                ],
-            }
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_last_assistant_text",
-        lambda messages: messages[-1]["parts"][0]["text"],
-    )
-    monkeypatch.setattr("pipeline.report_engine.delete_session", lambda sid: None)
+    _fake_model(monkeypatch, text=raw_text)
 
     result = generate_fp_script(
         themes=["Iran"],
@@ -279,19 +161,7 @@ def test_reuses_fp_persisted_output_when_present(monkeypatch, tmp_path) -> None:
         encoding="utf-8",
     )
 
-    called = {"create": 0}
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session",
-        lambda directory=None: (
-            called.__setitem__("create", called["create"] + 1) or "ses"
-        ),
-    )
-    monkeypatch.setattr("pipeline.report_engine.send_prompt_async", lambda sid, t: None)
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle", lambda sid, timeout=900: True
-    )
-    monkeypatch.setattr("pipeline.report_engine.get_messages", lambda sid: [])
-    monkeypatch.setattr("pipeline.report_engine.delete_session", lambda sid: None)
+    calls = _fake_model(monkeypatch, text="")
 
     result = generate_fp_script(
         themes=["Iran"],
@@ -302,7 +172,7 @@ def test_reuses_fp_persisted_output_when_present(monkeypatch, tmp_path) -> None:
 
     assert result.script == _LONG_SCRIPT
     assert result.summary == "Cached."
-    assert called["create"] == 0
+    assert calls == []
 
 
 def test_deletes_fp_persisted_output_on_parse_failure(monkeypatch, tmp_path) -> None:
@@ -312,13 +182,7 @@ def test_deletes_fp_persisted_output_on_parse_failure(monkeypatch, tmp_path) -> 
         encoding="utf-8",
     )
 
-    called = {"create": 0}
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session",
-        lambda directory=None: (
-            called.__setitem__("create", called["create"] + 1) or "ses"
-        ),
-    )
+    calls = _fake_model(monkeypatch, text="")
 
     with pytest.raises(RuntimeError, match="empty script"):
         generate_fp_script(
@@ -329,25 +193,16 @@ def test_deletes_fp_persisted_output_on_parse_failure(monkeypatch, tmp_path) -> 
         )
 
     assert not raw_path.exists()
-    assert called["create"] == 0
+    assert calls == []
 
 
-def test_does_not_persist_fp_when_wait_for_idle_times_out(
-    monkeypatch, tmp_path
-) -> None:
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session", lambda directory=None: "ses_timeout"
-    )
-    monkeypatch.setattr("pipeline.report_engine.send_prompt_async", lambda sid, t: None)
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle", lambda sid, timeout=900: False
-    )
-    deleted: list[str] = []
-    monkeypatch.setattr(
-        "pipeline.report_engine.delete_session", lambda sid: deleted.append(sid)
+def test_does_not_persist_fp_when_model_call_times_out(monkeypatch, tmp_path) -> None:
+    _fake_model(
+        monkeypatch,
+        exc=RuntimeError("FP report writer: model reply exceeded its deadline"),
     )
 
-    with pytest.raises(RuntimeError, match="900 seconds"):
+    with pytest.raises(RuntimeError, match="deadline"):
         generate_fp_script(
             themes=["Iran"],
             articles_by_theme={"Iran": ["Article"]},
@@ -356,7 +211,6 @@ def test_does_not_persist_fp_when_wait_for_idle_times_out(
         )
 
     assert not (tmp_path / "raw_writer_output.txt").exists()
-    assert "ses_timeout" in deleted
 
 
 def test_generate_fp_script_requires_a_script_tag(monkeypatch, tmp_path) -> None:
@@ -369,28 +223,11 @@ def test_generate_fp_script_requires_a_script_tag(monkeypatch, tmp_path) -> None
     Digest is an automated, no-human-in-the-loop publish path, so that
     fallback must be closed here exactly as it was for the Rundown.
     """
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session", lambda directory=None: "ses_notags"
-    )
-    monkeypatch.setattr("pipeline.report_engine.send_prompt_async", lambda sid, t: None)
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle", lambda sid, timeout=900: True
-    )
     no_tag_text = (
         "Let me think about today's stories and how to frame them for the "
         "listener before I write anything down. Still thinking it over."
     )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_messages",
-        lambda sid: [
-            {"role": "assistant", "parts": [{"type": "text", "text": no_tag_text}]}
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_last_assistant_text",
-        lambda messages: messages[-1]["parts"][0]["text"],
-    )
-    monkeypatch.setattr("pipeline.report_engine.delete_session", lambda sid: None)
+    _fake_model(monkeypatch, text=no_tag_text)
 
     with pytest.raises(RuntimeError, match="no trustworthy <script> markup"):
         generate_fp_script(
@@ -412,30 +249,13 @@ def test_generate_fp_script_refuses_leaked_covered_tag(monkeypatch, tmp_path) ->
     The Rundown), so this exercises report_engine's guard for it through a
     second real caller.
     """
-    monkeypatch.setattr(
-        "pipeline.report_engine.create_session", lambda directory=None: "ses_leak"
-    )
-    monkeypatch.setattr("pipeline.report_engine.send_prompt_async", lambda sid, t: None)
-    monkeypatch.setattr(
-        "pipeline.report_engine.wait_for_idle", lambda sid, timeout=900: True
-    )
     leaked_text = (
         "<script>Hey listeners, <covered>oops</covered> here is today's "
         "briefing, padded out well past the minimum plausible length so "
         "only the leaked markup guard -- not the length floor -- is what "
         "trips this refusal.</script>"
     )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_messages",
-        lambda sid: [
-            {"role": "assistant", "parts": [{"type": "text", "text": leaked_text}]}
-        ],
-    )
-    monkeypatch.setattr(
-        "pipeline.report_engine.get_last_assistant_text",
-        lambda messages: messages[-1]["parts"][0]["text"],
-    )
-    monkeypatch.setattr("pipeline.report_engine.delete_session", lambda sid: None)
+    _fake_model(monkeypatch, text=leaked_text)
 
     with pytest.raises(RuntimeError, match="leaked"):
         generate_fp_script(

@@ -88,7 +88,7 @@ def calls(monkeypatch, tmp_path):
     monkeypatch.setattr(podcast_report, "transcribe_episode", fake_transcribe)
     monkeypatch.setattr(podcast_report, "write_report", fake_write)
     monkeypatch.setattr(podcast_report, "GeminiPieceTranscriber", FakeTranscriber)
-    monkeypatch.setattr(podcast_report, "check_opencode_serve", lambda: None)
+    monkeypatch.setattr(podcast_report, "check_writer_backend", lambda: None)
     return record
 
 
@@ -327,16 +327,18 @@ def test_io_errors_are_clean_cli_errors(monkeypatch, tmp_path, calls, exc):
     assert "Traceback" not in result.output
 
 
-def test_opencode_preflight_failure_fails_before_download(monkeypatch, tmp_path, calls):
+def test_writer_backend_preflight_failure_fails_before_download(
+    monkeypatch, tmp_path, calls
+):
     monkeypatch.setenv("GEMINI_API_KEY", "dummy")
 
     def down():
-        raise podcast_report.OpencodeUnavailableError("opencode serve is down")
+        raise podcast_report.WriterUnavailableError("model proxy is down")
 
-    monkeypatch.setattr(podcast_report, "check_opencode_serve", down)
+    monkeypatch.setattr(podcast_report, "check_writer_backend", down)
     result = _run(tmp_path)
     assert result.exit_code != 0
-    assert "opencode serve is down" in result.output
+    assert "model proxy is down" in result.output
     assert calls["download"] == []
     assert not (tmp_path / "work").exists()
 
@@ -364,7 +366,7 @@ def test_help_says_audio_is_the_pinned_input():
     assert "audio.mp3" in text and "dynamically" in text
 
 
-def test_check_opencode_serve(monkeypatch):
+def test_check_writer_backend(monkeypatch):
     seen: dict = {}
 
     def response(status: int) -> requests.Response:
@@ -376,24 +378,22 @@ def test_check_opencode_serve(monkeypatch):
         seen["url"], seen["kw"] = url, kw
         return response(200)
 
-    monkeypatch.setattr(
-        podcast_report.opencode_client, "OPENCODE_URL", "http://serve:1/"
-    )
+    monkeypatch.setattr(podcast_report.llm_client, "LLM_URL", "http://serve:1/")
     monkeypatch.setattr(podcast_report.requests, "get", get_ok)
-    podcast_report.check_opencode_serve()
-    assert seen["url"] == "http://serve:1/global/health"
+    podcast_report.check_writer_backend()
+    assert seen["url"] == "http://serve:1/"
     assert seen["kw"]["timeout"] == 5.0
 
     monkeypatch.setattr(podcast_report.requests, "get", lambda url, **kw: response(503))
-    with pytest.raises(podcast_report.OpencodeUnavailableError, match="serve:1"):
-        podcast_report.check_opencode_serve()
+    with pytest.raises(podcast_report.WriterUnavailableError, match="serve:1"):
+        podcast_report.check_writer_backend()
 
     def refuse(url, **kw):
         raise requests.ConnectionError("refused")
 
     monkeypatch.setattr(podcast_report.requests, "get", refuse)
-    with pytest.raises(podcast_report.OpencodeUnavailableError, match="refused"):
-        podcast_report.check_opencode_serve()
+    with pytest.raises(podcast_report.WriterUnavailableError, match="refused"):
+        podcast_report.check_writer_backend()
 
 
 def test_feed_http_error_is_a_clean_cli_error(monkeypatch, tmp_path, calls):

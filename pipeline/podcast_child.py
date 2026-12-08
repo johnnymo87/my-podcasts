@@ -2,7 +2,7 @@
 killable child.
 
 The whole of ``podcast_report.run_episode_to_audio`` runs in a ``spawn``ed
-process under one wall-clock deadline. The Gemini SDK, opencode and the OpenAI
+process under one wall-clock deadline. The Gemini SDK, the model API and the OpenAI
 TTS client all have only per-read timeouts and can trickle bytes forever, so no
 in-process timeout can bound the run; only a ``kill()`` from the parent can. The
 consumer is a single thread, so an unbounded episode would stall every other

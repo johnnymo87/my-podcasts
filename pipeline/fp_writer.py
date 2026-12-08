@@ -124,7 +124,7 @@ def generate_fp_script(
     context_scripts: list[str] | None = None,
     work_dir: Path | None = None,
 ) -> WriterOutput:
-    """Generate a FP podcast script via the shared opencode server.
+    """Generate a FP podcast script via the model (``report_engine``).
 
     If ``work_dir`` is provided, the model's raw output is persisted to
     ``work_dir/raw_writer_output.txt`` the moment it's available. Subsequent

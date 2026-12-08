@@ -23,7 +23,7 @@ Quick start and incident-response guide for the two daily podcasts: The Rundown 
 ## Current Hardening
 
 - `pipeline/rundown_writer.py`, `pipeline/fp_writer.py` (identical hardening)
-  - 900-second opencode writer timeout
+  - 900-second writer deadline (one model call, `pipeline/llm_client.py`)
   - both compose `pipeline/report_engine.py`: `fetch_report_text` for the session, then `parse_report` for extraction and every publish-boundary refusal. They call the two halves separately (rather than `run_report_prompt`) precisely so raw output can be persisted between them.
   - raw model output persisted to `work_dir/raw_writer_output.txt` before parsing; retries reuse this file and skip the model call. A parse failure **unlinks** it so the next retry regenerates instead of looping on the same broken content — note the `except` catches `RuntimeError` only, which is every refusal the engine raises today, and a test pins that.
   - refusals at the writer boundary: empty script, script below `min_chars=500`, leaked `<script>`/`<summary>`/`<covered>` markup, and (`require_tags=True`) a reply carrying no *trustworthy* `<script>` markup — a bare mention of the tag in the model's reasoning does not count, see `AGENTS.md`. A refusal fails the job, so the consumer backs off and the retry-exhaustion alert fires — that is the intended outcome, not a degraded episode.

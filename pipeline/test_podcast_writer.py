@@ -187,7 +187,7 @@ def test_short_script_is_refused(tmp_path, monkeypatch) -> None:
 
 def test_fetch_failure_persists_nothing(tmp_path, monkeypatch) -> None:
     def boom(instruction: str, *, label: str) -> str:
-        raise RuntimeError("opencode timed out")
+        raise RuntimeError("model call timed out")
 
     monkeypatch.setattr(pw, "fetch_report_text", boom)
     with pytest.raises(RuntimeError, match="timed out"):

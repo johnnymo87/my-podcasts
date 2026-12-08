@@ -2,14 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pipeline.opencode_client import (
-    create_session,
-    delete_session,
-    get_last_assistant_text,
-    get_messages,
-    send_prompt_async,
-    wait_for_idle,
-)
+from pipeline.llm_client import complete
 
 
 if TYPE_CHECKING:
@@ -53,7 +46,7 @@ def generate_briefing_script(
     articles: list[FetchedArticle],
     date_str: str,
 ) -> str:
-    """Generate a TTS briefing script via the shared opencode server."""
+    """Generate a TTS briefing script with one model call."""
     prompt = build_prompt(articles, date_str)
 
     instruction = (
@@ -62,14 +55,4 @@ def generate_briefing_script(
         "script. Output ONLY the script text, nothing else.\n\n" + prompt
     )
 
-    session_id = create_session()
-    try:
-        send_prompt_async(session_id, instruction)
-
-        if not wait_for_idle(session_id, timeout=120):
-            raise RuntimeError("opencode session did not complete within 120 seconds")
-
-        messages = get_messages(session_id)
-        return get_last_assistant_text(messages).strip()
-    finally:
-        delete_session(session_id)
+    return complete(instruction, timeout_s=300, label="Levine summarizer").strip()

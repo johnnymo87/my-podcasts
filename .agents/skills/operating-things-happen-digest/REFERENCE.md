@@ -1,3 +1,5 @@
+> **Stale in parts (bead my-podcasts-5fv follow-up):** the "AI agent launch", `things_happen_agent.py`, `xai_client.py` and `opencode_session_id` material below describes a retired design. Today the writer is `pipeline/rundown_writer.py` -> `pipeline/report_engine.py` -> `pipeline/llm_client.py` (one Anthropic Messages API call via the TeamClaude proxy `127.0.0.1:3457`, model `claude-opus-5-5`). OpenCode serve is gone (2026-12-07).
+
 # Things Happen Digest Reference
 
 ## Contents
@@ -28,7 +30,7 @@
 
 | Module | Role |
 |--------|------|
-| `pipeline/opencode_client.py` | Shared HTTP client for the opencode-serve API (port 4096) |
+| `pipeline/llm_client.py` | One-shot model call (Anthropic Messages API via the TeamClaude proxy, 127.0.0.1:3457) |
 | `pipeline/things_happen_agent.py` | Agent launcher; contains `build_agent_prompt()` for the agent system prompt |
 | `pipeline/exa_client.py` | Exa search API wrapper used by the agent for full-text article retrieval |
 | `pipeline/xai_client.py` | xAI/Grok API wrapper used by the agent for headline analysis |
@@ -82,15 +84,11 @@ Each `FetchedArticle` carries a `source_tier` and `source_label` so the LLM can 
 
 ## Common failures
 
-### Shared opencode-serve is down
-- Check: `systemctl status opencode-serve.service --no-pager`
-- Health: `curl -s http://127.0.0.1:4096/global/health`
-- Logs: `journalctl -u opencode-serve.service -n 50 --no-pager`
-- Restart: `sudo systemctl restart opencode-serve.service`
+### The model proxy is down
+- The writer needs `teamclaude.service` on `127.0.0.1:3457` (a workstation unit shared with goose-serve; report it, do not restart it from here).
 
 ### Agent session fails
-- Check consumer logs: `journalctl -u my-podcasts-consumer -n 100 --no-pager | grep -i "opencode\|things happen\|agent"`
-- Check opencode-serve logs: `journalctl -u opencode-serve.service -n 50 --no-pager`
+- Check consumer logs: `journalctl -u my-podcasts-consumer -n 100 --no-pager | grep -i "report writer\|things happen\|rundown"`
 - The consumer clears stale session IDs automatically on the next poll cycle.
 
 ### Job stays pending
