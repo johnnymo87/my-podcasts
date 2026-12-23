@@ -122,7 +122,7 @@ retry `levine_fetch.json` is reused, re-fetching only `fetch_error` and 429/5xx
   edit it there to change tone or structure.
 - Call: `report_engine.fetch_report_text` -> `llm_client.complete`, a streamed
   request to `http://127.0.0.1:3457` (`teamclaude.service`, shared with
-  goose-serve; no key held here), model `claude-opus-5-5`, adaptive thinking,
+  goose-serve; no key held here), model `claude-opus-5-6`, adaptive thinking,
   effort `medium`. Overrides: `MY_PODCASTS_LLM_URL`, `MY_PODCASTS_LLM_MODEL`,
   `MY_PODCASTS_LLM_EFFORT`.
 - 900 s wall-clock deadline; transient failures before any text are retried up

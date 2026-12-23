@@ -9,9 +9,10 @@ makes a single Anthropic Messages API call and returns the reply text.
 It replaced ``pipeline/opencode_client.py`` (bead ``my-podcasts-5fv``). The
 OpenCode serve that module talked to was retired on devbox by workstation#1119,
 and the daily writers failed with ConnectionRefused on 127.0.0.1:4096 until this
-landed. The model and thinking level are the ones that OpenCode used
-(``anthropic/claude-opus-5-5``, the build agent's ``medium`` variant), so the
-scripts come from the same model as before.
+landed. The thinking level is the one OpenCode used (the build agent's
+``medium`` variant). The model was OpenCode's ``claude-opus-5-5`` at first and
+moved to ``claude-opus-5-6`` on 2026-12-23, once the proxy served it (bead
+``my-podcasts-73f``).
 
 **Transport.** The call goes to the local TeamClaude proxy (the same one
 goose-serve uses as ``ANTHROPIC_HOST``), which holds the Claude credentials and
@@ -42,7 +43,7 @@ import requests
 
 
 LLM_URL = os.environ.get("MY_PODCASTS_LLM_URL", "http://127.0.0.1:3457")
-LLM_MODEL = os.environ.get("MY_PODCASTS_LLM_MODEL", "claude-opus-5-5")
+LLM_MODEL = os.environ.get("MY_PODCASTS_LLM_MODEL", "claude-opus-5-6")
 LLM_EFFORT = os.environ.get("MY_PODCASTS_LLM_EFFORT", "medium")
 # The proxy injects the real credentials; this placeholder is what goose-serve
 # sends it too. The API requires the header to be present.

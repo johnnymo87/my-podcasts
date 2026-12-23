@@ -7,7 +7,7 @@ description: Use when debugging The Rundown writer and collection path, especial
 
 ## How it works
 
-The Rundown daily job collects Levine, Semafor, and Zvi content into a work dir, writes `plan.json`, enriches selected stories, then generates a script with one model call (`pipeline/llm_client.py`: Anthropic Messages API through the local TeamClaude proxy on `127.0.0.1:3457`, model `claude-opus-5-5`; OpenCode serve was retired on 2026-12-07, bead `my-podcasts-5fv`). On success, the consumer writes `script.txt`, `summary.txt`, and optional `covered.json`, then hands the script to TTS + publish.
+The Rundown daily job collects Levine, Semafor, and Zvi content into a work dir, writes `plan.json`, enriches selected stories, then generates a script with one model call (`pipeline/llm_client.py`: Anthropic Messages API through the local TeamClaude proxy on `127.0.0.1:3457`, model `claude-opus-5-6`; OpenCode serve was retired on 2026-12-07, bead `my-podcasts-5fv`). On success, the consumer writes `script.txt`, `summary.txt`, and optional `covered.json`, then hands the script to TTS + publish.
 
 Recent hardening changed the operational behavior:
 - Rundown writer timeout is now 900 seconds

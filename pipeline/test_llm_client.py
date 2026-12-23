@@ -126,7 +126,7 @@ def test_request_body_and_headers(post):
     call = fake.calls[0]
     assert call["url"] == f"{llm_client.base_url()}/v1/messages"
     body = call["json"]
-    assert body["model"] == "claude-opus-5-5"
+    assert body["model"] == "claude-opus-5-6"
     assert body["stream"] is True
     assert body["thinking"] == {"type": "adaptive"}
     assert body["output_config"] == {"effort": "medium"}
